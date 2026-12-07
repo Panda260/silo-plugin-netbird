@@ -22,7 +22,7 @@ and Python 3.13. Run from this repository:
 make check
 make audit
 make build
-make dist VERSION=0.1.0
+make dist VERSION=0.1.1
 ```
 
 `plugin` is the local executable. `dist/` contains Linux amd64, Linux arm64,
@@ -64,8 +64,8 @@ them in step with NetBird's `go.mod` when updating NetBird.
 | `internal/netbird/provider.go` | Connect, Disconnect, status, saved intent, and the run loop. |
 | `internal/netbird/node.go` | The embedded NetBird client in netstack mode. |
 | `internal/netbird/enroll.go` | Saved identity, setup key, or device login link (OAuth 2.0 device flow). |
-| `internal/netbird/network.go` | Joins the network, serves HTTPS and discovery on the overlay, watches the node. |
-| `internal/netbird/certs.go` | Manual certificates and ACME (DNS-01) issuance and renewal with lego. |
+| `internal/netbird/network.go` | Joins the network, serves plain HTTP or HTTPS and discovery on the overlay, watches the node. |
+| `internal/netbird/certs.go` | Optional HTTPS: manual certificates and ACME (DNS-01) issuance and renewal with lego. |
 | `internal/netbird/proxy.go` | Reverse proxy to Silo's loopback listeners with the ingress headers. |
 | `internal/netbird/identity.go`, `directory.go` | Sign-in with NetBird identity through the NetBird REST API. |
 | `internal/netbird/checks.go` | **Check connection** in Silo's plugin settings. |
@@ -102,15 +102,26 @@ expiration. When the management server reports that the login is needed, the
 plugin closes its listeners and enrolls again, which shows a new link. Setup
 key peers do not expire.
 
-### HTTPS
+### Certificate modes
 
-The plugin serves every Silo listener over TLS on the peer's NetBird address:
-API 443, Jellyfin 8096, Audiobookshelf 13378 by default, honoring host-provided
-ports. Proxies expose only their API listener. Every listener must open before
-the status becomes `connected`.
+The **Certificate** setting selects how the plugin serves Silo's listeners on
+the peer's NetBird address. Proxies expose only their API listener. Every
+listener must open before the status becomes `connected`.
 
-NetBird issues no certificates, so the plugin needs a name a public CA can
-validate: the peer's NetBird DNS name under the account's own DNS domain.
+- **None (default).** Plain HTTP over NetBird. API 80, Jellyfin 8096,
+  Audiobookshelf 13378 by default, honoring host-provided ports. The reported
+  origin is `http://<NetBird address>`. WireGuard already encrypts traffic
+  between peers, so no domain, DNS provider, or certificate is needed. Silo's
+  native apps are not verified against a plain HTTP origin; some mobile apps
+  may require HTTPS.
+- **HTTPS (`acme` or `manual`).** Every listener is served over TLS: API 443,
+  Jellyfin 8096, Audiobookshelf 13378 by default, honoring host-provided
+  ports. The reported origin is the HTTPS API origin on the peer's NetBird DNS
+  name.
+
+NetBird issues no certificates, so the HTTPS modes need a name a public CA can
+validate: the peer's NetBird DNS name under the account's own custom DNS
+domain.
 
 - **ACME.** lego obtains an ECDSA P-256 certificate over DNS-01 with the
   configured provider. The account key, its registration, and the certificate
@@ -124,27 +135,31 @@ validate: the peer's NetBird DNS name under the account's own DNS domain.
   a certificate that expires within 14 days logs a warning, and an expired one
   is an error.
 
-The node joins NetBird before the certificate is ready. While it is missing,
-the status reads "Joined NetBird; HTTPS is not ready" with the reason, and
-issuance is retried with backoff up to 30 minutes. Errors from lego and DNS
-providers are mapped to fixed messages, so no token or upstream text reaches
-Silo.
+In the HTTPS modes the node joins NetBird before the certificate is ready.
+While it is missing, the status reads "Joined NetBird; HTTPS is not ready"
+with the reason, and issuance is retried with backoff up to 30 minutes. Errors
+from lego and DNS providers are mapped to fixed messages, so no token or
+upstream text reaches Silo. In plain HTTP mode no certificate is involved.
 
 ### Discovery
 
-With **Discovery** on (the default), the API host also listens on plain HTTP
-port 80 of its NetBird address and answers `GET` and `HEAD` with a `307`
-redirect to its HTTPS API origin, keeping path and query. Silo apps probe
-`http://silo/`; NetBird DNS completes the short name with the account's
-domain. The redirect never proxies to Silo, refuses other methods, builds its
-target from the node's own origin, and is skipped when a Silo listener uses
-port 80. A node that cannot open port 80 still connects and retries every 30
-seconds.
+With **Discovery** on (the default), Silo apps probe `http://silo/`; NetBird
+DNS completes the short name with the account's domain.
+
+- **Plain HTTP mode.** The API listener is already on port 80, so it answers
+  the probe itself. No redirect exists.
+- **HTTPS modes.** The API host also listens on plain HTTP port 80 of its
+  NetBird address and answers `GET` and `HEAD` with a `307` redirect to its
+  HTTPS API origin, keeping path and query. The redirect never proxies to
+  Silo, refuses other methods, builds its target from the node's own origin,
+  and is skipped when a Silo listener uses port 80. A node that cannot open
+  port 80 still connects and retries every 30 seconds.
 
 ### Proxy
 
 Requests keep their Host header. The proxy replaces forwarding metadata with
-`X-Forwarded-Proto: https`, `X-Forwarded-For: <peer address>`, and the host's
+`X-Forwarded-Proto` (`http` in plain HTTP mode, `https` in the HTTPS modes),
+`X-Forwarded-For: <peer address>`, and the host's
 `X-Silo-Ingress-Token`. It adds `X-Silo-Ingress-Peer` only when the source is
 a NetBird peer and the request carries no relay headers (`Forwarded`,
 `X-Forwarded-*`, `Via`, `Netbird-*`, `X-Netbird-*`). Ranges, streaming, and
@@ -208,13 +223,13 @@ is never part of a release.
   discovery, sign-in decisions, and the REST directory against a fake API.
 - A NetBird network in process (`internal/nbtest`): management and signal
   servers, the plugin's peer, and a second peer acting as a phone. The phone
-  fetches Silo over HTTPS on the overlay; the test checks headers, relays,
-  discovery, and a restart with the saved identity and no setup key.
+  fetches Silo over the overlay; the test checks headers, relays, discovery,
+  and a restart with the saved identity and no setup key.
 - ACME against Pebble, Let's Encrypt's test CA, in process, with an RFC 2136
   name server that requires TSIG: registration, DNS-01 validation, issuance,
   record cleanup, reuse after restart, rename, and a refused update.
 - The built binary under go-plugin with a fake Silo host: configure, connect,
-  HTTPS from a peer, restart without setup key, disconnect, no files written,
+  a request from a peer, restart without setup key, disconnect, no files written,
   and no `NB_*` variable honored.
 
 Not covered by automated tests:
@@ -223,7 +238,8 @@ Not covered by automated tests:
   device login link against a real identity provider; login expiration.
 - Let's Encrypt itself and the Cloudflare, Hetzner, and deSEC APIs.
 - A real Silo server and its apps: sign-in, playback, seeking, WebSockets,
-  Jellyfin and Audiobookshelf clients, proxy nodes, discovery from the apps.
+  Jellyfin and Audiobookshelf clients, proxy nodes, discovery from the apps,
+  and whether Silo's native apps accept a plain HTTP origin.
 - NetBird relayed connections (only direct connections run in the tests).
 
 ## Releases

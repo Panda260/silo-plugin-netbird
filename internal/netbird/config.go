@@ -26,8 +26,10 @@ const (
 	DefaultACMEDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 )
 
-// Certificate sources.
+// Certificate sources. CertificateNone serves plain HTTP on the NetBird
+// address: WireGuard already encrypts the traffic between peers.
 const (
+	CertificateNone   = "none"
 	CertificateACME   = "acme"
 	CertificateManual = "manual"
 )
@@ -122,7 +124,7 @@ func ParseConfig(entries []*pluginv1.ConfigEntry) (Config, error) {
 		ManagementURL:  DefaultManagementURL,
 		HostnamePrefix: DefaultHostname,
 		Discovery:      true,
-		Certificate:    CertificateConfig{Source: CertificateACME, ACMEDirectory: DefaultACMEDirectory, RFC2136: RFC2136Config{TSIGAlgorithm: "hmac-sha256"}},
+		Certificate:    CertificateConfig{Source: CertificateNone, ACMEDirectory: DefaultACMEDirectory, RFC2136: RFC2136Config{TSIGAlgorithm: "hmac-sha256"}},
 	}
 	seen := false
 	for _, entry := range entries {
@@ -236,6 +238,7 @@ func (c *Config) validate() {
 func (c *Config) validateCertificate() {
 	cert := &c.Certificate
 	switch cert.Source {
+	case CertificateNone:
 	case CertificateACME:
 		if u, err := url.Parse(cert.ACMEDirectory); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 			c.fail("ACME directory URL must be an https URL")
@@ -274,7 +277,7 @@ func (c *Config) validateCertificate() {
 			c.fail(err.Error())
 		}
 	default:
-		c.fail("Certificate must be acme or manual")
+		c.fail("Certificate must be none, acme or manual")
 	}
 }
 
@@ -313,6 +316,10 @@ func (c Config) APIURL() string {
 	}
 	return u.Scheme + "://" + u.Host
 }
+
+// PlainHTTP reports whether Silo is served over plain HTTP on the NetBird
+// address instead of HTTPS on the node's DNS name.
+func (c Config) PlainHTTP() bool { return c.Certificate.Source == CertificateNone }
 
 // SignInEnabled reports whether network sign-in can answer at all.
 func (c Config) SignInEnabled() bool { return c.SignIn.APIToken != "" }

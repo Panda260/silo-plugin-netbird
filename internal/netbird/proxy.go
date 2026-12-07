@@ -25,6 +25,12 @@ type peerSource interface {
 // NewProxy replaces all client-supplied forwarding metadata. Rewrite runs
 // after hop-by-hop headers are removed, so Connection cannot strip our token.
 func NewProxy(address, token string, peers peerSource) (*httputil.ReverseProxy, *http.Transport) {
+	return newProxy(address, token, "https", peers)
+}
+
+// newProxy forwards to address and tells Silo the overlay listener's scheme:
+// https behind TLS, http in plain HTTP mode.
+func newProxy(address, token, scheme string, peers peerSource) (*httputil.ReverseProxy, *http.Transport) {
 	transport := &http.Transport{
 		Proxy:        nil,
 		DialContext:  (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -49,7 +55,7 @@ func NewProxy(address, token string, peers peerSource) (*httputil.ReverseProxy, 
 				peer = r.In.RemoteAddr
 			}
 			r.Out.Header.Set("X-Forwarded-For", peer)
-			r.Out.Header.Set("X-Forwarded-Proto", "https")
+			r.Out.Header.Set("X-Forwarded-Proto", scheme)
 			r.Out.Header.Set("X-Silo-Ingress-Token", token)
 			// Silo may ask who a NetBird peer is (AuthenticatePeer). Only a
 			// connection whose source is a peer this node knows names one:
@@ -143,7 +149,11 @@ type serving struct {
 }
 
 func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, address, token string, peers peerSource, failures chan<- error) serving {
-	proxy, transport := NewProxy(address, token, peers)
+	scheme := "https"
+	if tlsConfig == nil {
+		scheme = "http"
+	}
+	proxy, transport := newProxy(address, token, scheme, peers)
 	s := serveHandler(ctx, listener, tlsConfig, proxy, failures)
 	s.transport = transport
 	return s

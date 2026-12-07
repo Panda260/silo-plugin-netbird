@@ -388,3 +388,29 @@ func TestProxyNamesNoPeerForUnknownSources(t *testing.T) {
 		t.Fatal("ingress token missing")
 	}
 }
+
+func TestPlainHTTPProxyReportsHTTP(t *testing.T) {
+	got := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Get("X-Forwarded-Proto")
+	}))
+	defer upstream.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := serve(ctx, ln, nil, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, nil)
+	defer s.close()
+	req, _ := http.NewRequest("GET", "http://"+ln.Addr().String()+"/", nil)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if proto := <-got; proto != "http" {
+		t.Fatalf("X-Forwarded-Proto = %q", proto)
+	}
+}

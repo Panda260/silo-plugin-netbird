@@ -47,6 +47,8 @@ type certificateSource interface {
 
 func newCertificateSource(host Host, config Config) (certificateSource, error) {
 	switch config.Certificate.Source {
+	case CertificateNone:
+		return nil, nil
 	case CertificateManual:
 		cert, err := parseManualCertificate(config.Certificate.CertificatePEM, config.Certificate.PrivateKeyPEM)
 		if err != nil {
@@ -56,7 +58,7 @@ func newCertificateSource(host Host, config Config) (certificateSource, error) {
 	case CertificateACME:
 		return &acmeSource{host: host, config: config.Certificate, obtain: legoIssuer{}.obtain}, nil
 	}
-	return nil, &PublicError{"Certificate must be acme or manual"}
+	return nil, &PublicError{"Certificate must be none, acme or manual"}
 }
 
 // manualSource serves the operator's certificate as is. It cannot renew it.

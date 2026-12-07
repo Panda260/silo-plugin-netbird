@@ -1,6 +1,6 @@
 {
   "plugin_id": "panda260.network-access.netbird",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "category": "Network",
@@ -10,8 +10,8 @@
   "presentation": {
     "display_name": "NetBird",
     "summary": "Reach Silo through your NetBird network without opening public ports.",
-    "description_markdown": "Runs a separate NetBird peer on the API host and every proxy, with no NetBird client installed on the server. Exposes the native, Jellyfin and Audiobookshelf listeners over HTTPS on your NetBird network only, with a certificate for the peer's NetBird DNS name that the plugin obtains through a DNS challenge. The API host also answers plain HTTP on port 80 with a redirect to its HTTPS address, so Silo apps can find it by name; turn this off under Discovery. Optionally, people whose device reaches Silo over NetBird sign in as the device's owner with no password; NetBird groups decide who can and with which role.",
-    "setup_markdown": "1. In the NetBird dashboard, set a DNS domain you own in the settings and allow your devices to reach the Silo peer on TCP 443 (and 80, 8096, 13378 as needed).\n2. Create a reusable setup key, or leave it empty to approve each host through a login link.\n3. Choose your DNS provider and enter its API token so the plugin can obtain an HTTPS certificate.\n4. Save, then select Connect in Settings > Network Access.\n5. To let people sign in with their NetBird identity, add a service user's API token and turn on NetBird under Settings > Sign-in > Network sign-in.",
+    "description_markdown": "Runs a separate NetBird peer on the API host and every proxy, with no NetBird client installed on the server. Exposes the native, Jellyfin and Audiobookshelf listeners on your NetBird network only. By default Silo is served over plain HTTP on the peer's NetBird address; WireGuard already encrypts the traffic between peers, and no domain or certificate is needed. Optionally, the plugin serves HTTPS on the peer's NetBird DNS name with a certificate it obtains through a DNS challenge or one you paste. With Discovery on, the API host also answers on port 80 so Silo apps can find it by its short name. Optionally, people whose device reaches Silo over NetBird sign in as the device's owner with no password; NetBird groups decide who can and with which role.",
+    "setup_markdown": "1. In the NetBird dashboard, allow your devices to reach the Silo peer on TCP 80 (and 8096, 13378 as needed).\n2. Create a reusable setup key, or leave it empty to approve each host through a login link.\n3. Save, then select Connect in Settings > Network Access. Silo is reachable at the reported http://<NetBird address>.\n4. Optional: for HTTPS, set a DNS domain you own in the NetBird settings, then choose a certificate under HTTPS and allow TCP 443.\n5. To let people sign in with their NetBird identity, add a service user's API token and turn on NetBird under Settings > Sign-in > Network sign-in.",
     "homepage_url": "https://github.com/Panda260/silo-plugin-netbird",
     "source_url": "https://github.com/Panda260/silo-plugin-netbird",
     "support_url": "https://github.com/Panda260/silo-plugin-netbird/issues",
@@ -62,7 +62,7 @@
       "key": "netbird",
       "title": "NetBird",
       "description": "Settings shared by all hosts. Each host keeps its own NetBird identity and certificate.",
-      "json_schema": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"management_url\":{\"type\":\"string\",\"default\":\"https://api.netbird.io:443\"},\"hostname_prefix\":{\"type\":\"string\",\"pattern\":\"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$\",\"default\":\"silo\"},\"setup_key\":{\"type\":\"string\",\"writeOnly\":true},\"discovery\":{\"type\":\"string\",\"enum\":[\"on\",\"off\"],\"default\":\"on\"},\"certificate\":{\"type\":\"string\",\"enum\":[\"acme\",\"manual\"],\"default\":\"acme\"},\"dns_provider\":{\"type\":\"string\",\"enum\":[\"\",\"cloudflare\",\"hetzner\",\"desec\",\"rfc2136\"],\"default\":\"\"},\"dns_api_token\":{\"type\":\"string\",\"writeOnly\":true},\"rfc2136_nameserver\":{\"type\":\"string\"},\"rfc2136_tsig_key\":{\"type\":\"string\"},\"rfc2136_tsig_algorithm\":{\"type\":\"string\",\"enum\":[\"hmac-sha256\",\"hmac-sha384\",\"hmac-sha512\",\"hmac-sha1\"],\"default\":\"hmac-sha256\"},\"rfc2136_tsig_secret\":{\"type\":\"string\",\"writeOnly\":true},\"acme_email\":{\"type\":\"string\"},\"acme_directory_url\":{\"type\":\"string\",\"default\":\"https://acme-v02.api.letsencrypt.org/directory\"},\"tls_certificate\":{\"type\":\"string\"},\"tls_private_key\":{\"type\":\"string\",\"writeOnly\":true},\"api_token\":{\"type\":\"string\",\"writeOnly\":true},\"api_url\":{\"type\":\"string\"},\"sign_in_group\":{\"type\":\"string\"},\"admin_group\":{\"type\":\"string\"},\"routing_peers\":{\"type\":\"string\",\"enum\":[\"refuse\",\"allow\"],\"default\":\"refuse\"}}}",
+      "json_schema": "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"management_url\":{\"type\":\"string\",\"default\":\"https://api.netbird.io:443\"},\"hostname_prefix\":{\"type\":\"string\",\"pattern\":\"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$\",\"default\":\"silo\"},\"setup_key\":{\"type\":\"string\",\"writeOnly\":true},\"discovery\":{\"type\":\"string\",\"enum\":[\"on\",\"off\"],\"default\":\"on\"},\"certificate\":{\"type\":\"string\",\"enum\":[\"none\",\"acme\",\"manual\"],\"default\":\"none\"},\"dns_provider\":{\"type\":\"string\",\"enum\":[\"\",\"cloudflare\",\"hetzner\",\"desec\",\"rfc2136\"],\"default\":\"\"},\"dns_api_token\":{\"type\":\"string\",\"writeOnly\":true},\"rfc2136_nameserver\":{\"type\":\"string\"},\"rfc2136_tsig_key\":{\"type\":\"string\"},\"rfc2136_tsig_algorithm\":{\"type\":\"string\",\"enum\":[\"hmac-sha256\",\"hmac-sha384\",\"hmac-sha512\",\"hmac-sha1\"],\"default\":\"hmac-sha256\"},\"rfc2136_tsig_secret\":{\"type\":\"string\",\"writeOnly\":true},\"acme_email\":{\"type\":\"string\"},\"acme_directory_url\":{\"type\":\"string\",\"default\":\"https://acme-v02.api.letsencrypt.org/directory\"},\"tls_certificate\":{\"type\":\"string\"},\"tls_private_key\":{\"type\":\"string\",\"writeOnly\":true},\"api_token\":{\"type\":\"string\",\"writeOnly\":true},\"api_url\":{\"type\":\"string\"},\"sign_in_group\":{\"type\":\"string\"},\"admin_group\":{\"type\":\"string\"},\"routing_peers\":{\"type\":\"string\",\"enum\":[\"refuse\",\"allow\"],\"default\":\"refuse\"}}}",
       "admin_form": {
         "fields": [
           {
@@ -95,22 +95,27 @@
               {
                 "value": "on",
                 "label": "On",
-                "description": "The API host also answers plain HTTP on port 80 with a redirect to its HTTPS address, so Silo apps can find it by its short name. Nothing else is served on port 80."
+                "description": "The API host answers on port 80, so Silo apps can find it by its short name. Without HTTPS, Silo itself is served there; with HTTPS, port 80 only redirects to the HTTPS address."
               },
               {
                 "value": "off",
                 "label": "Off",
-                "description": "Port 80 stays closed. People enter the full HTTPS address."
+                "description": "Without HTTPS, people enter the reported address. With HTTPS, port 80 stays closed."
               }
             ],
             "description": "Whether Silo apps on your NetBird network can find this server by its short hostname."
           },
           {
             "key": "certificate",
-            "label": "HTTPS certificate",
+            "label": "Certificate",
             "control": "ADMIN_FORM_CONTROL_SELECT",
-            "default_value": "acme",
+            "default_value": "none",
             "options": [
+              {
+                "value": "none",
+                "label": "None (plain HTTP over NetBird)",
+                "description": "Serves Silo at http://<NetBird address>. WireGuard encrypts the traffic between peers; no domain or certificate is needed."
+              },
               {
                 "value": "acme",
                 "label": "Obtain automatically (Let's Encrypt, DNS challenge)",
@@ -122,7 +127,7 @@
                 "description": "Paste a certificate for the node's NetBird DNS name, or a wildcard for its domain. You renew it yourself."
               }
             ],
-            "description": "NetBird issues no HTTPS certificates, and Silo apps need one. Set a DNS domain you own in the NetBird dashboard settings first."
+            "description": "HTTPS is optional. It needs a DNS domain you own, set in the NetBird dashboard settings, because NetBird issues no certificates."
           },
           {
             "key": "dns_provider",
@@ -412,8 +417,8 @@
           },
           {
             "key": "https",
-            "title": "HTTPS certificate",
-            "description": "Silo apps connect over HTTPS only.",
+            "title": "HTTPS (optional)",
+            "description": "Off by default: Silo is served over plain HTTP on the NetBird address.",
             "field_keys": [
               "certificate",
               "dns_provider",
@@ -426,7 +431,9 @@
               "acme_directory_url",
               "tls_certificate",
               "tls_private_key"
-            ]
+            ],
+            "collapsible": true,
+            "collapsed_default": true
           },
           {
             "key": "sign_in",

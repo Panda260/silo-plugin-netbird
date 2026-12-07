@@ -13,6 +13,7 @@ import (
 
 	"github.com/Panda260/silo-plugin-netbird/internal/nbtest"
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtimehost"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -508,11 +509,63 @@ func TestListenerFailureStopsTheRun(t *testing.T) {
 
 func TestConfigurationProblemStopsBeforeEnrollment(t *testing.T) {
 	r := newRunner(t)
-	c, _ := ParseConfig(nil)
+	c, _ := ParseConfig(configEntries(t, map[string]any{"certificate": "acme"}))
 	r.run(c)
 	err := r.stopped()
 	var public *PublicError
 	if !errors.As(err, &public) || !strings.Contains(public.Message, "DNS provider") || r.network.count() != 0 {
 		t.Fatalf("err = %v, nodes = %d", err, r.network.count())
+	}
+}
+
+func plainConfig(t *testing.T) Config {
+	t.Helper()
+	c, err := ParseConfig(configEntries(t, map[string]any{"setup_key": nbtest.SetupKey}))
+	if err != nil || c.Problem() != "" || !c.PlainHTTP() {
+		t.Fatalf("%v %q", err, c.Problem())
+	}
+	return c
+}
+
+func TestPlainHTTPServesOnTheNetBirdAddress(t *testing.T) {
+	r := newRunner(t)
+	r.run(plainConfig(t))
+	s := r.waitFor("connected", nil)
+	if s.GetOrigin() != "http://100.92.0.10" || s.GetHostname() != "silo.nb.example.com" {
+		t.Fatalf("status = %v", s)
+	}
+	for _, l := range s.GetListeners() {
+		if l.GetName() == "api" && l.GetOrigin() != "http://100.92.0.10" {
+			t.Fatalf("listener = %v", l)
+		}
+	}
+	// The API moves to port 80 and takes the place of the discovery
+	// redirect; no certificate is requested.
+	if got := r.network.node(0).listening(); len(got) != 1 || got[0] != ":80" {
+		t.Fatalf("listeners = %v", got)
+	}
+	if got := r.certs.hostnames(); len(got) != 0 {
+		t.Fatalf("certificates requested for %v", got)
+	}
+}
+
+func TestPlainHTTPKeepsCompatibilityPorts(t *testing.T) {
+	info := &runtimehost.HostInfo{HostRole: runtimehost.HostRoleAPI, IngressToken: "t", Listeners: []runtimehost.HostListener{
+		{Name: "api", Address: "127.0.0.1:8080", DefaultPort: 443},
+		{Name: "jellyfin", Address: "127.0.0.1:8096"},
+		{Name: "abs", Address: "127.0.0.1:13378", DefaultPort: 13378},
+	}}
+	if err := validateHost(info, true); err != nil {
+		t.Fatal(err)
+	}
+	s := connectedStatus(info, "silo.nb.example.com", netip.MustParseAddr("100.92.0.10"), true)
+	want := map[string]string{"api": "http://100.92.0.10", "jellyfin": "http://100.92.0.10:8096", "abs": "http://100.92.0.10:13378"}
+	for _, l := range s.GetListeners() {
+		if want[l.GetName()] != l.GetOrigin() {
+			t.Fatalf("%s origin = %q", l.GetName(), l.GetOrigin())
+		}
+	}
+	if offersDiscoveryRedirect(Config{Discovery: true, Certificate: CertificateConfig{Source: CertificateNone}}, info) {
+		t.Fatal("a redirect would take the API's port")
 	}
 }

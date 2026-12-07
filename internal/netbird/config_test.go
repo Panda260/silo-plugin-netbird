@@ -21,22 +21,31 @@ func configEntries(t *testing.T, fields map[string]any) []*pluginv1.ConfigEntry 
 
 // acmeFields is a complete ACME configuration for tests to vary.
 func acmeFields() map[string]any {
-	return map[string]any{"dns_provider": "cloudflare", "dns_api_token": "cf-secret-token"}
+	return map[string]any{"certificate": "acme", "dns_provider": "cloudflare", "dns_api_token": "cf-secret-token"}
 }
 
-func TestDefaultsNeedOnlyACertificateSource(t *testing.T) {
+func TestDefaultsServePlainHTTP(t *testing.T) {
 	c, err := ParseConfig(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.ManagementURL != "https://api.netbird.io:443" || c.HostnamePrefix != "silo" || !c.Discovery ||
-		c.Certificate.Source != CertificateACME || c.SignInEnabled() || c.SignIn.AllowRoutingPeers {
+		c.Certificate.Source != CertificateNone || !c.PlainHTTP() || c.SignInEnabled() || c.SignIn.AllowRoutingPeers {
 		t.Fatalf("defaults = %+v", c)
 	}
-	// A fresh install configures; the missing DNS provider is reported when
-	// the operator connects.
-	if !strings.Contains(c.Problem(), "DNS provider") {
+	// Plain HTTP needs no domain, DNS provider or certificate.
+	if c.Problem() != "" {
 		t.Fatalf("problem = %q", c.Problem())
+	}
+	// HTTPS settings left over from an earlier choice do not matter.
+	c, err = ParseConfig(configEntries(t, map[string]any{"certificate": "none", "dns_provider": "route53"}))
+	if err != nil || c.Problem() != "" {
+		t.Fatalf("plain HTTP with stale HTTPS settings: %v %q", err, c.Problem())
+	}
+	// Choosing ACME without a provider is reported when the operator connects.
+	c, err = ParseConfig(configEntries(t, map[string]any{"certificate": "acme"}))
+	if err != nil || !strings.Contains(c.Problem(), "DNS provider") || c.PlainHTTP() {
+		t.Fatalf("ACME without provider: %v %q", err, c.Problem())
 	}
 	c, err = ParseConfig(configEntries(t, acmeFields()))
 	if err != nil || c.Problem() != "" {

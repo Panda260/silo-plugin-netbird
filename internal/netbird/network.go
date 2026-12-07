@@ -16,7 +16,7 @@ import (
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtimehost"
 )
 
-func validateHost(info *runtimehost.HostInfo) error {
+func validateHost(info *runtimehost.HostInfo, plain bool) error {
 	if info == nil || info.IngressToken == "" || info.Listener(runtimehost.ListenerAPI) == nil {
 		return &PublicError{"host does not supply the network access contract"}
 	}
@@ -32,7 +32,7 @@ func validateHost(info *runtimehost.HostInfo) error {
 		if err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
 			return &PublicError{"host listener must use a loopback IP and port"}
 		}
-		port := listenerPort(l)
+		port := listenerPort(l, plain)
 		if port < 1 || port > 65535 || ports[port] || names[l.Name] {
 			return &PublicError{"duplicate or invalid overlay listener port or name"}
 		}
@@ -41,18 +41,24 @@ func validateHost(info *runtimehost.HostInfo) error {
 	return nil
 }
 
-func listenerPort(l runtimehost.HostListener) int {
-	if l.DefaultPort != 0 {
-		return l.DefaultPort
+// listenerPort is the overlay port of a host listener. In plain HTTP mode
+// the API moves from the HTTPS port 443 to the HTTP port 80.
+func listenerPort(l runtimehost.HostListener, plain bool) int {
+	port := l.DefaultPort
+	if port == 0 {
+		switch l.Name {
+		case "jellyfin":
+			port = 8096
+		case "abs":
+			port = 13378
+		default:
+			port = 443
+		}
 	}
-	switch l.Name {
-	case "jellyfin":
-		return 8096
-	case "abs":
-		return 13378
-	default:
-		return 443
+	if plain && port == 443 {
+		return 80
 	}
+	return port
 }
 
 // discoveryRedirectPort is the plain HTTP port that redirects to the API
@@ -75,18 +81,24 @@ func offersDiscoveryRedirect(config Config, info *runtimehost.HostInfo) bool {
 		return false
 	}
 	for _, l := range info.Listeners {
-		if listenerPort(l) == discoveryRedirectPort {
+		if listenerPort(l, config.PlainHTTP()) == discoveryRedirectPort {
 			return false
 		}
 	}
 	return true
 }
 
-func connectedStatus(info *runtimehost.HostInfo, hostname string, address netip.Addr) *pluginv1.NetworkAccessStatus {
+// connectedStatus reports the overlay origins: https on the node's DNS name,
+// or in plain HTTP mode http on its NetBird address, which needs no DNS.
+func connectedStatus(info *runtimehost.HostInfo, hostname string, address netip.Addr, plain bool) *pluginv1.NetworkAccessStatus {
 	s := &pluginv1.NetworkAccessStatus{State: "connected", Hostname: hostname, Addresses: addresses(address)}
+	scheme, host, defaultPort := "https", hostname, 443
+	if plain {
+		scheme, host, defaultPort = "http", address.String(), 80
+	}
 	for _, l := range info.Listeners {
-		origin := "https://" + hostname
-		if port := listenerPort(l); port != 443 {
+		origin := scheme + "://" + host
+		if port := listenerPort(l, plain); port != defaultPort {
 			origin = fmt.Sprintf("%s:%d", origin, port)
 		}
 		s.Listeners = append(s.Listeners, &pluginv1.NetworkAccessListener{Name: l.Name, Origin: origin})
@@ -137,7 +149,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 	if err != nil {
 		return &PublicError{"cannot read host listeners; reconnect to retry"}
 	}
-	if err := validateHost(info); err != nil {
+	if err := validateHost(info, config.PlainHTTP()); err != nil {
 		return err
 	}
 	certificates, err := deps.certificates(host, config)
@@ -282,7 +294,8 @@ func serveNode(ctx context.Context, n node, info *runtimehost.HostInfo, config C
 			publish(&pluginv1.NetworkAccessStatus{State: "connecting", Addresses: addresses(st.Address)})
 		default:
 			hostname := strings.ToLower(st.FQDN)
-			s := connectedStatus(info, hostname, st.Address)
+			plain := config.PlainHTTP()
+			s := connectedStatus(info, hostname, st.Address, plain)
 			if len(servers) != 0 && hostname != lastHostname {
 				closeServers()
 				current.Store(nil)
@@ -291,20 +304,24 @@ func serveNode(ctx context.Context, n node, info *runtimehost.HostInfo, config C
 				if retryWake != nil || renewalBusy {
 					goto waitForChange
 				}
-				if cert := current.Load(); cert == nil || lastHostname != hostname {
+				if cert := current.Load(); !plain && (cert == nil || lastHostname != hostname) {
 					publish(&pluginv1.NetworkAccessStatus{State: "connecting", Hostname: hostname, Addresses: s.Addresses})
 					startRenewal(hostname)
 					goto waitForChange
 				}
 				for _, l := range info.Listeners {
-					ln, err := n.ListenTCP(fmt.Sprintf(":%d", listenerPort(l)))
+					ln, err := n.ListenTCP(fmt.Sprintf(":%d", listenerPort(l, plain)))
 					if err != nil {
 						return &PublicError{"cannot open all overlay listeners; reconnect to retry"}
 					}
-					tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certificateFor(&current, hostname)}
+					var tlsConfig *tls.Config
+					if !plain {
+						tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certificateFor(&current, hostname)}
+					}
 					servers = append(servers, serve(ctx, ln, tlsConfig, l.Address, info.IngressToken, n, failures))
 				}
-			} else if !renewalBusy && !renewAt.IsZero() && time.Now().After(renewAt) {
+				lastHostname = hostname
+			} else if !plain && !renewalBusy && !renewAt.IsZero() && time.Now().After(renewAt) {
 				startRenewal(hostname)
 			}
 			openRedirect(s.Origin)

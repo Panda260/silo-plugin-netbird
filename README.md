@@ -1,23 +1,27 @@
 # NetBird for Silo
 
-Access Silo over HTTPS through your NetBird network, without exposing it to the internet. The plugin runs its own NetBird peer inside the Silo process: no NetBird daemon on the server, no port forwarding, and no changes to the server's routes, DNS, or firewall.
+Access Silo through your NetBird network, without exposing it to the internet. The plugin runs its own NetBird peer inside the Silo process: no NetBird daemon on the server, no port forwarding, and no changes to the server's routes, DNS, or firewall.
 
-Works with NetBird Cloud and self-hosted NetBird.
+Works with NetBird Cloud and self-hosted NetBird. By default Silo is served over plain HTTP on the peer's NetBird address, so you need no domain, DNS provider, or certificate. HTTPS is optional.
 
 ## How it works
 
-The plugin joins your NetBird network as a peer named after the **Hostname** setting and serves Silo's listeners only on that peer's NetBird address. Phones, TVs, and computers running the NetBird app reach Silo at `https://<hostname>.<your NetBird DNS domain>`. Nothing is opened on the server's LAN or public addresses.
+The plugin joins your NetBird network as a peer named after the **Hostname** setting and serves Silo's listeners only on that peer's NetBird address. Phones, TVs, and computers running the NetBird app reach Silo at `http://<NetBird address>`, for example `http://100.92.0.10`. Nothing is opened on the server's LAN or public addresses.
 
-Silo apps connect over HTTPS only, and NetBird issues no certificates, so the plugin brings its own: from Let's Encrypt over a DNS challenge, or one you paste in.
+Traffic between NetBird peers is already encrypted by WireGuard, so plain HTTP over NetBird is not readable on the network. In this default mode (**Certificate** set to **None**), the API listener is on port 80, Jellyfin stays on 8096, and Audiobookshelf on 13378, all plain HTTP (for example `http://100.92.0.10:8096`). **Discovery** is the API itself on port 80, so Silo apps find the server by its short hostname without a redirect.
+
+If you want HTTPS, for example because an app refuses plain HTTP, see [Optional: HTTPS](#optional-https). NetBird issues no certificates, so the plugin brings its own: from Let's Encrypt over a DNS challenge, or one you paste in. It then serves `https://<hostname>.<your NetBird DNS domain>`.
 
 Every device that should reach Silo needs the NetBird app and must be allowed to reach the Silo peer by your NetBird access policies. The plugin cannot install or configure NetBird on other devices.
+
+Not verified: whether Silo's own native apps accept a plain HTTP origin. Some mobile apps require HTTPS. Browsers, Jellyfin clients, and Audiobookshelf clients normally work over HTTP. If an app refuses the server, switch to HTTPS.
 
 ## Requirements
 
 - A Silo server with network-access plugin support.
 - A NetBird account, on NetBird Cloud or self-hosted.
-- For HTTPS: a **custom DNS domain** for your peers that you own, set in the NetBird dashboard settings, for example `nb.example.com`. The default `netbird.cloud` (or `netbird.selfhosted`) domain cannot get a public certificate. The name only needs to exist in NetBird's DNS; you publish no address records for it. For automatic certificates, the DNS provider that hosts the domain must be Cloudflare, Hetzner, deSEC, or a server that accepts RFC 2136 dynamic updates (BIND, PowerDNS, Knot, Technitium, and others).
-- An access policy that lets your devices reach the Silo peer on TCP 443, on TCP 80 if **Discovery** is on, and on the ports of Silo's compatibility listeners if they are on (8096 and 13378 by default). NetBird's default policy allows all traffic between peers.
+- An access policy that lets your devices reach the Silo peer on TCP 80, and on the ports of Silo's compatibility listeners if they are on (8096 and 13378 by default). NetBird's default policy allows all traffic between peers.
+- Only for [optional HTTPS](#optional-https): a **custom DNS domain** for your peers that you own, and, for automatic certificates, a DNS provider that supports it.
 
 ## Install
 
@@ -35,20 +39,33 @@ To install manually instead, download `plugin-<os>-<arch>` from a [release](http
 
 ## Setup
 
-1. Set your own DNS domain in the NetBird dashboard settings.
-2. Create a **reusable setup key** in the NetBird dashboard (recommended). Peers enrolled with a setup key never need to log in again. Optionally give the key an auto-assigned group, such as `silo`, to target the Silo peer in access policies.
-3. Install the plugin from its repository (see [Install](#install)).
-4. Enable the plugin and fill in:
+1. Create a **reusable setup key** in the NetBird dashboard (recommended). Peers enrolled with a setup key never need to log in again. Optionally give the key an auto-assigned group, such as `silo`, to target the Silo peer in access policies.
+2. Install the plugin from its repository (see [Install](#install)).
+3. Enable the plugin and fill in:
    - **Management URL**: keep `https://api.netbird.io:443` for NetBird Cloud; enter your management address for self-hosted NetBird.
    - **Hostname** and **Setup key**.
-   - **HTTPS certificate**: choose **Obtain automatically**, then the DNS provider and its API token. Or choose **Use my certificate** and paste a certificate and key for `<hostname>.<your domain>` or `*.<your domain>`.
-5. Select **Check connection** to check the management server, the settings, and the NetBird API token.
-6. Save, then select **Connect** in **Settings > Network Access**. Without a setup key, the status shows a NetBird login link: open it and approve the device. NetBird Cloud and self-hosted setups with an identity provider that supports the device flow offer this; others need a setup key.
-7. Open the reported HTTPS URL from a device running NetBird. With **Discovery** on, Silo apps on your NetBird network also find the server by its short hostname. NetBird appends a number when the name is taken, for example by an old peer after a reinstall: check the hostname in the reported URL and remove stale peers in the dashboard.
-
-The first certificate takes up to a few minutes while the DNS record propagates. The status reads "Joined NetBird; HTTPS is not ready" until it is issued, and names the problem if issuance fails. Certificates renew on their own when a third of their lifetime is left; a failed renewal keeps the current certificate and retries.
+   - Leave **Certificate** on its default, **None (plain HTTP over NetBird)**. The **HTTPS (optional)** section is collapsed by default.
+4. Select **Check connection** to check the management server, the settings, and the NetBird API token.
+5. Save, then select **Connect** in **Settings > Network Access**. Without a setup key, the status shows a NetBird login link: open it and approve the device. NetBird Cloud and self-hosted setups with an identity provider that supports the device flow offer this; others need a setup key.
+6. Open the reported URL (`http://<NetBird address>`) from a device running NetBird. With **Discovery** on, Silo apps on your NetBird network also find the server by its short hostname. NetBird appends a number when the name is taken, for example by an old peer after a reinstall: check the hostname in the reported status and remove stale peers in the dashboard.
 
 A peer that logged in with the link, rather than a setup key, is subject to NetBird's login expiration. When the login expires, the status shows a new login link.
+
+### Optional: HTTPS
+
+Use HTTPS if an app refuses a plain HTTP origin, or if you want a trusted name instead of an IP address. It needs:
+
+- A **custom DNS domain** for your peers that you own, set in the NetBird dashboard settings, for example `nb.example.com`. The default `netbird.cloud` (or `netbird.selfhosted`) domain cannot get a public certificate. The name only needs to exist in NetBird's DNS; you publish no address records for it.
+- For automatic certificates, the DNS provider that hosts the domain must be Cloudflare, Hetzner, deSEC, or a server that accepts RFC 2136 dynamic updates (BIND, PowerDNS, Knot, Technitium, and others).
+- An access policy that lets your devices reach the Silo peer on TCP 443, on TCP 80 if **Discovery** is on (port 80 then redirects to the HTTPS origin), and on the ports of Silo's compatibility listeners if they are on (8096 and 13378 by default).
+
+To set it up:
+
+1. Set your own DNS domain in the NetBird dashboard settings.
+2. In the plugin settings, open **HTTPS (optional)** and set **Certificate**: choose **Obtain automatically**, then the DNS provider and its API token. Or choose **Use my certificate** and paste a certificate and key for `<hostname>.<your domain>` or `*.<your domain>`.
+3. Save and connect. The API listener moves to port 443, Jellyfin and Audiobookshelf are served over TLS too, and the reported URL is `https://<hostname>.<your domain>`.
+
+The first certificate takes up to a few minutes while the DNS record propagates. The status reads "Joined NetBird; HTTPS is not ready" until it is issued, and names the problem if issuance fails. Certificates renew on their own when a third of their lifetime is left; a failed renewal keeps the current certificate and retries.
 
 ## Sign in with NetBird
 
@@ -69,6 +86,7 @@ People whose device reaches Silo over NetBird can sign in as the device's owner,
 
 - FreeBSD is not supported: NetBird's client needs cgo on FreeBSD, and Silo plugins are built without it.
 - The plugin does not set up NetBird on Silo's clients. Each device needs the NetBird app, signed in to your NetBird network.
+- Plain HTTP, the default, is untested with Silo's native apps, and some mobile apps require HTTPS. Switch to [HTTPS](#optional-https) if an app refuses the server.
 - The NetBird peer runs in user space. It does not route other networks or act as an exit node, and it does not change the server's DNS.
 
 [Developer documentation](docs/DEVELOPMENT.md)
