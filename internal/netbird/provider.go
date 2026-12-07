@@ -25,6 +25,10 @@ var ProviderVersion = netbirdVersion(debug.ReadBuildInfo())
 
 const desiredKey = "desired_connected"
 
+// restoreRetry is the first delay before Restore reads the connection intent
+// again after a failed read; it doubles up to a minute.
+const restoreRetry = time.Second
+
 func netbirdVersion(info *debug.BuildInfo, ok bool) string {
 	if ok {
 		for _, dep := range info.Deps {
@@ -47,19 +51,25 @@ type Runner func(context.Context, Host, Config, func(*pluginv1.NetworkAccessStat
 
 type Provider struct {
 	pluginv1.UnimplementedNetworkAccessProviderServer
-	host     Host
-	config   Config
-	run      Runner
-	life     chan struct{}
-	mu       sync.Mutex
-	status   *pluginv1.NetworkAccessStatus
-	cancel   context.CancelFunc
-	done     chan struct{}
-	wake     chan struct{}
-	stop     context.CancelFunc
+	host   Host
+	config Config
+	run    Runner
+	life   chan struct{}
+	mu     sync.Mutex
+	status *pluginv1.NetworkAccessStatus
+	cancel context.CancelFunc
+	done   chan struct{}
+	wake   chan struct{}
+	stop   context.CancelFunc
+	// ctx ends when the provider closes.
+	ctx      context.Context
 	reported chan struct{}
 	restored bool
-	closed   atomic.Bool
+	// retrying is set while a background read of the connection intent runs;
+	// retryDelay is its first delay (tests shorten it).
+	retrying   bool
+	retryDelay time.Duration
+	closed     atomic.Bool
 	// identity is the connected node sign-in checks peers against
 	// (identity.go); nil while it is not serving.
 	identityMu sync.RWMutex
@@ -77,7 +87,7 @@ func New(host Host, config Config, run Runner) *Provider {
 	close(done)
 	ctx, stop := context.WithCancel(context.Background())
 	p := &Provider{host: host, config: config, run: run, life: make(chan struct{}, 1), done: done,
-		wake: make(chan struct{}, 1), stop: stop, reported: make(chan struct{}),
+		wake: make(chan struct{}, 1), stop: stop, ctx: ctx, retryDelay: restoreRetry, reported: make(chan struct{}),
 		status: &pluginv1.NetworkAccessStatus{State: "disconnected", ProviderVersion: ProviderVersion}}
 	if p.run == nil {
 		p.run = func(ctx context.Context, host Host, config Config, publish func(*pluginv1.NetworkAccessStatus)) error {
@@ -104,8 +114,27 @@ func (p *Provider) Restore(ctx context.Context) error {
 	}
 	b, found, err := p.host.ReadInstanceState(ctx, desiredKey)
 	if err != nil {
-		return stateError(ctx, "cannot read connection intent")
+		if err := ctx.Err(); err != nil {
+			return status.FromContextError(err).Err()
+		}
+		// Silo's Check connection configures a short-lived process that has
+		// no instance state. A failed read must not fail Configure: stay
+		// disconnected and read again in the background, so a restarted
+		// server still reconnects once its state store answers.
+		slog.Warn("netbird: cannot read connection intent; retrying in the background")
+		if !p.retrying {
+			p.retrying = true
+			go p.retryRestore()
+		}
+		p.signal()
+		return nil
 	}
+	return p.applyIntent(b, found)
+}
+
+// applyIntent starts the runner when the saved intent is connected. The
+// caller holds the lifecycle gate.
+func (p *Provider) applyIntent(b []byte, found bool) error {
 	if found && string(b) != "0" && string(b) != "1" {
 		return status.Error(codes.FailedPrecondition, "invalid saved connection intent")
 	}
@@ -116,6 +145,40 @@ func (p *Provider) Restore(ctx context.Context) error {
 		p.signal()
 	}
 	return nil
+}
+
+// retryRestore reads the connection intent until a read succeeds, an operator
+// Connect or Disconnect decides it, or the provider closes.
+func (p *Provider) retryRestore() {
+	delay := p.retryDelay
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, time.Minute)
+		if p.acquire(p.ctx) != nil {
+			return
+		}
+		if p.restored {
+			p.retrying = false
+			p.release()
+			return
+		}
+		ctx, cancel := context.WithTimeout(p.ctx, 10*time.Second)
+		b, found, err := p.host.ReadInstanceState(ctx, desiredKey)
+		cancel()
+		if err == nil {
+			p.retrying = false
+			if err := p.applyIntent(b, found); err != nil {
+				slog.Warn("netbird: invalid saved connection intent; connect to replace it")
+			}
+			p.release()
+			return
+		}
+		p.release()
+	}
 }
 
 func (p *Provider) Connect(ctx context.Context, _ *pluginv1.NetworkAccessConnectRequest) (*pluginv1.NetworkAccessStatus, error) {

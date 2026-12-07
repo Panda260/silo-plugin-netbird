@@ -121,11 +121,18 @@ func TestPersistenceFailuresDoNotChangeIntent(t *testing.T) {
 	})
 	defer p.Close()
 	h.failRead = true
-	if err := p.Restore(t.Context()); err == nil {
-		t.Fatal("ignored failed state read")
+	// A failed read leaves the provider disconnected without failing
+	// Configure (Silo's Check connection process has no state store).
+	if err := p.Restore(t.Context()); err != nil {
+		t.Fatal(err)
 	}
+	if s := p.snapshot(); s.State != "disconnected" || s.DesiredConnected {
+		t.Fatal(s)
+	}
+	h.mu.Lock()
 	h.failRead = false
 	h.failWrite = true
+	h.mu.Unlock()
 	if _, err := p.Connect(t.Context(), nil); err == nil {
 		t.Fatal("ignored failed save")
 	}
@@ -443,5 +450,66 @@ func TestNetBirdVersionReadsLinkedModule(t *testing.T) {
 	}
 	if got := netbirdVersion(nil, false); got != "netbird" {
 		t.Fatalf("netbirdVersion without build info = %q, want %q", got, "netbird")
+	}
+}
+
+func TestRestoreRetriesAFailedStateRead(t *testing.T) {
+	h := newHost()
+	h.values[desiredKey] = []byte("1")
+	h.failRead = true
+	started := make(chan struct{}, 1)
+	p := New(h, Config{}, func(ctx context.Context, _ Host, _ Config, _ func(*pluginv1.NetworkAccessStatus)) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	defer p.Close()
+	p.retryDelay = 10 * time.Millisecond
+	if err := p.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+		t.Fatal("connected without reading the intent")
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.mu.Lock()
+	h.failRead = false
+	h.mu.Unlock()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not reconnect once the state store answered")
+	}
+}
+
+func TestOperatorIntentStopsRestoreRetry(t *testing.T) {
+	h := newHost()
+	h.values[desiredKey] = []byte("1")
+	h.failRead = true
+	started := make(chan struct{}, 2)
+	p := New(h, Config{}, func(ctx context.Context, _ Host, _ Config, _ func(*pluginv1.NetworkAccessStatus)) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	defer p.Close()
+	p.retryDelay = 10 * time.Millisecond
+	if err := p.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Disconnect(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.failRead = false
+	// Another process may have saved "connected" since; the operator's
+	// Disconnect here still decides for this provider.
+	h.values[desiredKey] = []byte("1")
+	h.mu.Unlock()
+	select {
+	case <-started:
+		t.Fatal("a late retry overrode the operator's disconnect")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
