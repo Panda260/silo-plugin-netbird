@@ -236,6 +236,13 @@ shared `plugin-release.yml`, which checks the tag against `manifest.json` and
 them with a GitHub artifact attestation, and publishes them with
 `checksums.txt` and `plugin.sigstore.json`.
 
+After a stable release (no `-suffix`), the workflow's `index` job downloads the
+release, checks the binaries against `checksums.txt` and the signature, and
+commits `repository.json` to `main` with `scripts/repo_index.py`. Silo servers
+that added the repository's raw URL read that file to install the plugin and
+offer updates. The job never replaces a newer version with an older one. Silo
+fetches the raw URL without credentials, so the repository must be public.
+
 To verify a download:
 
 ```sh

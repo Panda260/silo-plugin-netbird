@@ -19,11 +19,25 @@ Every device that should reach Silo needs the NetBird app and must be allowed to
 - For HTTPS: a **custom DNS domain** for your peers that you own, set in the NetBird dashboard settings, for example `nb.example.com`. The default `netbird.cloud` (or `netbird.selfhosted`) domain cannot get a public certificate. The name only needs to exist in NetBird's DNS; you publish no address records for it. For automatic certificates, the DNS provider that hosts the domain must be Cloudflare, Hetzner, deSEC, or a server that accepts RFC 2136 dynamic updates (BIND, PowerDNS, Knot, Technitium, and others).
 - An access policy that lets your devices reach the Silo peer on TCP 443, on TCP 80 if **Discovery** is on, and on the ports of Silo's compatibility listeners if they are on (8096 and 13378 by default). NetBird's default policy allows all traffic between peers.
 
+## Install
+
+1. In Silo's admin area, open **Plugins**, select **Add** under **Repositories**, give it a name such as **NetBird**, and enter:
+
+   ```text
+   https://raw.githubusercontent.com/Panda260/silo-plugin-netbird/main/repository.json
+   ```
+
+2. Install **NetBird** from that repository. Silo downloads the binary for its platform, checks its checksum, and offers new releases as updates.
+
+Available for Linux amd64, Linux arm64, and macOS arm64. The plugin is not in Silo's approved community catalog yet.
+
+To install manually instead, download `plugin-<os>-<arch>` from a [release](https://github.com/Panda260/silo-plugin-netbird/releases) and [verify its signature](docs/DEVELOPMENT.md#releases), or [build the plugin](docs/DEVELOPMENT.md#build-and-verify) and extract the ZIP, then upload the `plugin` executable in Silo's plugin settings. A manual upload is not linked to the repository and does not update itself.
+
 ## Setup
 
 1. Set your own DNS domain in the NetBird dashboard settings.
 2. Create a **reusable setup key** in the NetBird dashboard (recommended). Peers enrolled with a setup key never need to log in again. Optionally give the key an auto-assigned group, such as `silo`, to target the Silo peer in access policies.
-3. Install the plugin: download `plugin-<os>-<arch>` from a [release](https://github.com/Panda260/silo-plugin-netbird/releases) and [verify its signature](docs/DEVELOPMENT.md#releases), or [build the plugin](docs/DEVELOPMENT.md#build-and-verify) and extract the ZIP, then upload the `plugin` executable in Silo's plugin settings. The plugin is not in Silo's plugin catalog yet.
+3. Install the plugin from its repository (see [Install](#install)).
 4. Enable the plugin and fill in:
    - **Management URL**: keep `https://api.netbird.io:443` for NetBird Cloud; enter your management address for self-hosted NetBird.
    - **Hostname** and **Setup key**.

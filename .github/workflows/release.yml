@@ -6,6 +6,10 @@
 # FreeBSD is not a target: NetBird's client links wgctrl, which needs cgo on
 # FreeBSD, and Silo plugins are built without cgo. The list matches
 # supported_platforms in manifest.json.
+#
+# After a stable release, the index job writes repository.json on main: the
+# plugin repository index Silo servers read from its raw URL to install the
+# plugin and pick up updates.
 name: Release
 
 on:
@@ -26,3 +30,63 @@ jobs:
       catalog_repository: Silo-Community/silo-plugins
     secrets:
       dispatch_token: ${{ secrets.SILO_PLUGINS_DISPATCH_TOKEN }}
+
+  index:
+    name: Update repository.json
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: repository-index
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+      - name: Download and verify the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SIGNER: https://github.com/Silo-Server/.github/.github/workflows/plugin-release.yml@refs/heads/main
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'plugin-*' --pattern checksums.txt --pattern plugin.sigstore.json
+          sha256sum --check --strict checksums.txt
+          for binary in $(awk '{print $2}' checksums.txt); do
+            gh attestation verify "$binary" \
+              --bundle plugin.sigstore.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "$SIGNER" \
+              --cert-oidc-issuer https://token.actions.githubusercontent.com \
+              --source-ref "refs/tags/${TAG}" \
+              --deny-self-hosted-runners
+          done
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          git -C "$GITHUB_WORKSPACE" show "${TAG}:manifest.json" > manifest.json
+      - name: Write repository.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/repo_index.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --manifest "$RUNNER_TEMP/release/manifest.json" \
+            --checksums "$RUNNER_TEMP/release/checksums.txt" --out repository.json
+      - name: Commit repository.json to main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch repository.json >/dev/null 2>&1 && git diff --quiet -- repository.json; then
+            echo "repository.json is up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add repository.json
+          git commit -m "chore: list ${TAG} in repository.json"
+          git push origin HEAD:main
