@@ -1,0 +1,66 @@
+# NetBird for Silo
+
+Access Silo over HTTPS through your NetBird network, without exposing it to the internet. The plugin runs its own NetBird peer inside the Silo process: no NetBird daemon on the server, no port forwarding, and no changes to the server's routes, DNS, or firewall.
+
+Works with NetBird Cloud and self-hosted NetBird.
+
+## How it works
+
+The plugin joins your NetBird network as a peer named after the **Hostname** setting and serves Silo's listeners only on that peer's NetBird address. Phones, TVs, and computers running the NetBird app reach Silo at `https://<hostname>.<your NetBird DNS domain>`. Nothing is opened on the server's LAN or public addresses.
+
+Silo apps connect over HTTPS only, and NetBird issues no certificates, so the plugin brings its own: from Let's Encrypt over a DNS challenge, or one you paste in.
+
+Every device that should reach Silo needs the NetBird app and must be allowed to reach the Silo peer by your NetBird access policies. The plugin cannot install or configure NetBird on other devices.
+
+## Requirements
+
+- A Silo server with network-access plugin support.
+- A NetBird account, on NetBird Cloud or self-hosted.
+- For HTTPS: a **custom DNS domain** for your peers that you own, set in the NetBird dashboard settings, for example `nb.example.com`. The default `netbird.cloud` (or `netbird.selfhosted`) domain cannot get a public certificate. The name only needs to exist in NetBird's DNS; you publish no address records for it. For automatic certificates, the DNS provider that hosts the domain must be Cloudflare, Hetzner, deSEC, or a server that accepts RFC 2136 dynamic updates (BIND, PowerDNS, Knot, Technitium, and others).
+- An access policy that lets your devices reach the Silo peer on TCP 443, on TCP 80 if **Discovery** is on, and on the ports of Silo's compatibility listeners if they are on (8096 and 13378 by default). NetBird's default policy allows all traffic between peers.
+
+## Setup
+
+1. Set your own DNS domain in the NetBird dashboard settings.
+2. Create a **reusable setup key** in the NetBird dashboard (recommended). Peers enrolled with a setup key never need to log in again. Optionally give the key an auto-assigned group, such as `silo`, to target the Silo peer in access policies.
+3. Install the plugin: download `plugin-<os>-<arch>` from a [release](https://github.com/Panda260/silo-plugin-netbird/releases) and [verify its signature](docs/DEVELOPMENT.md#releases), or [build the plugin](docs/DEVELOPMENT.md#build-and-verify) and extract the ZIP, then upload the `plugin` executable in Silo's plugin settings. The plugin is not in Silo's plugin catalog yet.
+4. Enable the plugin and fill in:
+   - **Management URL**: keep `https://api.netbird.io:443` for NetBird Cloud; enter your management address for self-hosted NetBird.
+   - **Hostname** and **Setup key**.
+   - **HTTPS certificate**: choose **Obtain automatically**, then the DNS provider and its API token. Or choose **Use my certificate** and paste a certificate and key for `<hostname>.<your domain>` or `*.<your domain>`.
+5. Select **Check connection** to check the management server, the settings, and the NetBird API token.
+6. Save, then select **Connect** in **Settings > Network Access**. Without a setup key, the status shows a NetBird login link: open it and approve the device. NetBird Cloud and self-hosted setups with an identity provider that supports the device flow offer this; others need a setup key.
+7. Open the reported HTTPS URL from a device running NetBird. With **Discovery** on, Silo apps on your NetBird network also find the server by its short hostname. NetBird appends a number when the name is taken, for example by an old peer after a reinstall: check the hostname in the reported URL and remove stale peers in the dashboard.
+
+The first certificate takes up to a few minutes while the DNS record propagates. The status reads "Joined NetBird; HTTPS is not ready" until it is issued, and names the problem if issuance fails. Certificates renew on their own when a third of their lifetime is left; a failed renewal keeps the current certificate and retries.
+
+A peer that logged in with the link, rather than a setup key, is subject to NetBird's login expiration. When the login expires, the status shows a new login link.
+
+## Sign in with NetBird
+
+People whose device reaches Silo over NetBird can sign in as the device's owner, with no password: a TV with NetBird gets a "Continue as" button. To turn it on:
+
+1. In the NetBird dashboard, create a service user and a personal access token for it. The token must be able to read peers, users, routes, and networks.
+2. Enter the token as **NetBird API token** in the plugin's **Sign in with NetBird** section.
+3. Turn on **Settings > Sign-in > Network sign-in** in Silo (Silo with network identity sign-in support is required).
+
+- **Who can sign in.** By default, every device a person owns. Set **Sign-in group** to allow only devices in that NetBird group. Devices without an owner, such as peers enrolled with a setup key, never sign in this way. Neither do devices that await approval, devices whose login expired, blocked users, users pending approval, and service users.
+- **Roles.** With **Admin group** set, people with a device in that group sign in as Silo admins and everyone else as regular users. Anyone who can put a device into the admin group, for example by enrolling it with a setup key that assigns the group, can make themselves a Silo admin. Without an admin group, roles are left to Silo. When an account also signs in through Silo's main sign-in provider (OIDC or LDAP), that provider sets its role instead.
+- **Removal.** Someone whose user is blocked or deleted in NetBird, or who loses access to the Silo peer, can no longer sign in, and Silo signs their sessions out at its next access re-check.
+- **Shared devices.** Everyone using a device signs in as its owner, with that person's role. Enroll shared TVs as someone without admin rights; Silo profiles keep the household's watching apart.
+- **Relays.** A device that forwards other people's traffic to Silo under its own NetBird address (a reverse proxy, a NAT or Docker host) would make everyone behind it look like its owner. Requests that carry forwarding headers (`X-Forwarded-For`, `Forwarded`, `Via`, and NetBird's own) get no "Continue as" button. A plain TCP forwarder shows none of these: keep such devices out of the sign-in group.
+- **Routing peers.** NetBird masquerades routed traffic by default, so traffic from a whole network arrives under the routing peer's address. Devices that route a network or act as a network router therefore cannot sign in. Set **Routing peers** to **Can sign in** only if your routers never masquerade traffic toward Silo. Exit nodes are not affected.
+
+## Limitations
+
+- FreeBSD is not supported: NetBird's client needs cgo on FreeBSD, and Silo plugins are built without it.
+- The plugin does not set up NetBird on Silo's clients. Each device needs the NetBird app, signed in to your NetBird network.
+- The NetBird peer runs in user space. It does not route other networks or act as an exit node, and it does not change the server's DNS.
+
+[Developer documentation](docs/DEVELOPMENT.md)
+
+## Maintenance
+
+This is a community plugin maintained by [Panda260](https://github.com/Panda260). Use [GitHub Issues](https://github.com/Panda260/silo-plugin-netbird/issues) for support and bug reports. Security reports should follow [`SECURITY.md`](SECURITY.md).
+
+Licensed under the [MIT License](LICENSE). Release archives include the licenses of all linked dependencies, including NetBird's BSD-3-Clause client.

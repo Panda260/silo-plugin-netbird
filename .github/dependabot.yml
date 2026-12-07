@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: daily
+    allow:
+      - dependency-name: github.com/netbirdio/netbird
+      - dependency-name: github.com/go-acme/lego/v5
+      - dependency-name: github.com/Silo-Server/silo-plugin-sdk
+    commit-message:
+      prefix: deps

@@ -1,0 +1,28 @@
+# Builds, signs, and publishes a release from a pushed tag vX.Y.Z that matches
+# manifest.json "version", with the shared Silo plugin release workflow. Its
+# signing identity is the one Silo servers and the plugin catalogs check, so
+# it is referenced only at @main.
+#
+# FreeBSD is not a target: NetBird's client links wgctrl, which needs cgo on
+# FreeBSD, and Silo plugins are built without cgo. The list matches
+# supported_platforms in manifest.json.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: Silo-Server/.github/.github/workflows/plugin-release.yml@main
+    with:
+      platforms: linux/amd64,linux/arm64,darwin/arm64
+      catalog_repository: Silo-Community/silo-plugins
+    secrets:
+      dispatch_token: ${{ secrets.SILO_PLUGINS_DISPATCH_TOKEN }}

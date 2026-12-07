@@ -1,0 +1,10 @@
+{
+  "GO-2026-6163": {
+    "module": "github.com/pion/stun/v3@v3.1.0",
+    "reason": "A malformed XOR-MAPPED-ADDRESS in a STUN reply can panic the NetBird client. NetBird's ICE and TURN packages link it. The fix (v3.1.5) needs github.com/pion/transport/v4, which NetBird v0.84.1 does not build with, so it waits for a NetBird release. The STUN servers are those the configured NetBird management server hands out."
+  },
+  "GO-2026-4479": {
+    "module": "github.com/pion/dtls/v2@v2.2.10",
+    "reason": "No fixed version exists. pion/stun v2, linked through NetBird's pion/turn v3 dependency, uses it only for STUN and TURN over DTLS."
+  }
+}
