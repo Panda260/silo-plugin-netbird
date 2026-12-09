@@ -87,6 +87,8 @@ People whose device reaches Silo over NetBird can sign in as the device's owner,
 - FreeBSD is not supported: NetBird's client needs cgo on FreeBSD, and Silo plugins are built without it.
 - The plugin does not set up NetBird on Silo's clients. Each device needs the NetBird app, signed in to your NetBird network.
 - Plain HTTP, the default, is untested with Silo's native apps, and some mobile apps require HTTPS. Switch to [HTTPS](#optional-https) if an app refuses the server.
+- In a browser, plain HTTP is not a secure context. Silo's web app then falls back from its WebCodecs player to transcoding more often, and features that need a secure context, such as ebook annotations, can fail. Use [HTTPS](#optional-https) for the web app.
+- Silo apps that find the server by its short name save `http://<hostname>` in plain HTTP mode; that name resolves only through NetBird's DNS.
 - The NetBird peer runs in user space. It does not route other networks or act as an exit node, and it does not change the server's DNS.
 
 [Developer documentation](docs/DEVELOPMENT.md)

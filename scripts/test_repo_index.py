@@ -32,6 +32,10 @@ class RepositoryIndexTests(unittest.TestCase):
                          {"url": download + "plugin-linux-arm64", "checksum": "b" * 64})
         self.assertEqual(set(package["binaries"]), set(SUMS))
         self.assertNotIn("checksum", package["manifest"])
+        # Silo reads the index with encoding/json: enums must be numbers.
+        controls = [f["control"] for f in package["manifest"]["global_config_schema"][0]["admin_form"]["fields"]]
+        self.assertTrue(controls and all(isinstance(c, int) and 1 <= c <= 7 for c in controls), controls)
+        self.assertNotIn("ADMIN_FORM_CONTROL", json.dumps(package["manifest"]))
         self.assertEqual(package["manifest"]["plugin_id"], manifest()["plugin_id"])
 
     def test_index_refuses_mismatched_releases(self):

@@ -42,7 +42,7 @@ func TestCloseBeforeServeStartsClosesListener(t *testing.T) {
 		}
 		listener := &closeObservedListener{Listener: ln, closed: make(chan struct{})}
 		t.Cleanup(func() { _ = listener.Close() })
-		s := serve(t.Context(), listener, nil, "127.0.0.1:1", "token", allPeers{}, make(chan error, 1))
+		s := serve(t.Context(), listener, nil, "127.0.0.1:1", "token", allPeers{}, nil, make(chan error, 1))
 		s.close()
 		select {
 		case <-listener.closed:
@@ -182,7 +182,7 @@ func testWebSocketDisconnect(t *testing.T, serverTLS, clientTLS *tls.Config) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := serve(t.Context(), ln, serverTLS, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, make(chan error, 1))
+	s := serve(t.Context(), ln, serverTLS, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, nil, make(chan error, 1))
 	defer s.close()
 	conn, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
@@ -231,7 +231,7 @@ func TestTLSDisconnectCancelsStreamingUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverTLS, clientTLS := proxyTestTLS(t)
-	s := serve(t.Context(), ln, serverTLS, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, make(chan error, 1))
+	s := serve(t.Context(), ln, serverTLS, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, nil, make(chan error, 1))
 	defer s.close()
 	transport := &http.Transport{TLSClientConfig: clientTLS}
 	defer transport.CloseIdleConnections()
@@ -401,7 +401,7 @@ func TestPlainHTTPProxyReportsHTTP(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := serve(ctx, ln, nil, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, nil)
+	s := serve(ctx, ln, nil, strings.TrimPrefix(upstream.URL, "http://"), "token", allPeers{}, nil, nil)
 	defer s.close()
 	req, _ := http.NewRequest("GET", "http://"+ln.Addr().String()+"/", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -412,5 +412,39 @@ func TestPlainHTTPProxyReportsHTTP(t *testing.T) {
 	resp.Body.Close()
 	if proto := <-got; proto != "http" {
 		t.Fatalf("X-Forwarded-Proto = %q", proto)
+	}
+}
+
+func TestHostNamesRefuseOtherNames(t *testing.T) {
+	names := &hostNames{}
+	reached := false
+	handler := names.guard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	request := func(host string) int {
+		reached = false
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://placeholder/", nil)
+		r.Host = host
+		handler.ServeHTTP(w, r)
+		if w.Code == http.StatusOK && !reached {
+			t.Fatalf("%s: answered without reaching Silo", host)
+		}
+		return w.Code
+	}
+	if request("100.92.0.10") != http.StatusMisdirectedRequest {
+		t.Fatal("served before the node knows its names")
+	}
+	names.set("100.92.0.10", "Silo.NB.Example.com", "silo")
+	for _, host := range []string{"100.92.0.10", "100.92.0.10:8096", "silo.nb.example.com", "SILO.nb.example.com.:443", "silo", "silo:80", "[::ffff:100.92.0.10]:80"} {
+		if code := request(host); code != http.StatusOK {
+			t.Fatalf("%s refused with %d", host, code)
+		}
+	}
+	for _, host := range []string{"evil.example", "evil.example:80", "silo.evil.example", "100.92.0.11", "localhost", ""} {
+		if code := request(host); code != http.StatusMisdirectedRequest {
+			t.Fatalf("%s answered with %d", host, code)
+		}
+	}
+	if (*hostNames)(nil).guard(http.NotFoundHandler()) == nil || !(*hostNames)(nil).allows("anything") {
+		t.Fatal("a nil guard must pass requests through")
 	}
 }

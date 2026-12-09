@@ -22,7 +22,7 @@ and Python 3.13. Run from this repository:
 make check
 make audit
 make build
-make dist VERSION=0.1.1
+make dist VERSION=0.1.2
 ```
 
 `plugin` is the local executable. `dist/` contains Linux amd64, Linux arm64,
@@ -157,7 +157,14 @@ DNS completes the short name with the account's domain.
 
 ### Proxy
 
-Requests keep their Host header. The proxy replaces forwarding metadata with
+Requests keep their Host header, which must name this node: its NetBird
+address, its full NetBird DNS name, or that name's first label. Any other
+name gets `421 Misdirected Request`. Without this check, a page whose domain a
+DNS rebinding attack points at the node would share an origin with Silo in a
+NetBird user's browser, and its requests would carry that user's device
+identity into network sign-in; plain HTTP has no certificate to stop it.
+
+The proxy replaces forwarding metadata with
 `X-Forwarded-Proto` (`http` in plain HTTP mode, `https` in the HTTPS modes),
 `X-Forwarded-For: <peer address>`, and the host's
 `X-Silo-Ingress-Token`. It adds `X-Silo-Ingress-Peer` only when the source is
@@ -253,11 +260,14 @@ them with a GitHub artifact attestation, and publishes them with
 `checksums.txt` and `plugin.sigstore.json`.
 
 After a stable release (no `-suffix`), the workflow's `index` job downloads the
-release, checks the binaries against `checksums.txt` and the signature, and
-commits `repository.json` to `main` with `scripts/repo_index.py`. Silo servers
-that added the repository's raw URL read that file to install the plugin and
-offer updates. The job never replaces a newer version with an older one. Silo
-fetches the raw URL without credentials, so the repository must be public.
+newest stable release, checks the binaries against `checksums.txt` and the
+signature, and commits `repository.json` to `main` with
+`scripts/repo_index.py`, rebasing and retrying if `main` moved meanwhile.
+Silo servers that added the repository's raw URL read that file to install the
+plugin and offer updates. Indexing the newest release rather than the tag
+that started the run means queued runs cannot leave an older version listed,
+and the script never replaces a newer version with an older one. Silo fetches
+the raw URL without credentials, so the repository must be public.
 
 To verify a download:
 

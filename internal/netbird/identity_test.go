@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/netbirdio/netbird/shared/management/http/api"
@@ -271,5 +273,56 @@ func TestRESTDirectoryErrorsNameTheCause(t *testing.T) {
 	}
 	if detail := directoryErrorDetail(errors.New("dial tcp")); detail != "cannot reach the NetBird API" {
 		t.Fatal(detail)
+	}
+}
+
+func TestRESTDirectoryConcurrentCallersShareOneFetch(t *testing.T) {
+	server, requests := fakeManagementAPI(t, "nbp_good")
+	dir := newRESTDirectory(server.URL, "nbp_good")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := dir.Snapshot(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	// One snapshot reads peers, users, routes and routers once each.
+	if n := requests.Load(); n != 4 {
+		t.Fatalf("%d API requests for one snapshot", n)
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	dir.cached = nil
+	if _, err := dir.Snapshot(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRESTDirectoryWarmsInTheBackground(t *testing.T) {
+	server, requests := fakeManagementAPI(t, "nbp_good")
+	dir := newRESTDirectory(server.URL, "nbp_good")
+	dir.warm()
+	dir.warm() // a fetch in flight is not started twice
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		dir.mu.Lock()
+		ready := dir.cached != nil
+		dir.mu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("warm did not fetch a snapshot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	before := requests.Load()
+	dir.warm()
+	if _, err := dir.Snapshot(t.Context()); err != nil || requests.Load() != before || before != 4 {
+		t.Fatalf("fresh snapshot fetched again: %v (%d requests)", err, requests.Load())
 	}
 }

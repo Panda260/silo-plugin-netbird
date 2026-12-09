@@ -1,6 +1,6 @@
 {
   "plugin_id": "panda260.network-access.netbird",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "category": "Network",

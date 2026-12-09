@@ -67,6 +67,15 @@ type restDirectory struct {
 	mu      sync.Mutex
 	cached  *accountSnapshot
 	fetched time.Time
+	// inflight is the fetch callers wait on; they share it instead of
+	// queueing behind one another.
+	inflight *snapshotFetch
+}
+
+type snapshotFetch struct {
+	done     chan struct{}
+	snapshot *accountSnapshot
+	err      error
 }
 
 func newRESTDirectory(apiURL, token string) *restDirectory {
@@ -80,34 +89,75 @@ func newRESTDirectory(apiURL, token string) *restDirectory {
 
 func (d *restDirectory) Snapshot(ctx context.Context) (*accountSnapshot, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.cached != nil && time.Since(d.fetched) < d.ttl {
-		return d.cached, nil
+		cached := d.cached
+		d.mu.Unlock()
+		return cached, nil
 	}
-	snapshot, err := d.fetch(ctx)
-	if err != nil {
-		return nil, err
+	f := d.inflight
+	if f == nil {
+		f = &snapshotFetch{done: make(chan struct{})}
+		d.inflight = f
+		go d.run(f)
 	}
-	d.cached, d.fetched = snapshot, time.Now()
-	return snapshot, nil
+	d.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.snapshot, f.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
+// run fetches one snapshot for every waiting caller. It is not tied to any
+// caller's context, so a caller that gives up does not fail the others.
+func (d *restDirectory) run(f *snapshotFetch) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	snapshot, err := d.fetch(ctx)
+	d.mu.Lock()
+	if err == nil {
+		d.cached, d.fetched = snapshot, time.Now()
+	}
+	d.inflight = nil
+	f.snapshot, f.err = snapshot, err
+	d.mu.Unlock()
+	close(f.done)
+}
+
+// warm starts a fetch in the background when the snapshot is stale, so
+// sign-in finds it cached: Silo gives a peer lookup only two seconds when it
+// decides whether to show the sign-in button.
+func (d *restDirectory) warm() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inflight != nil || d.cached != nil && time.Since(d.fetched) < d.ttl {
+		return
+	}
+	d.inflight = &snapshotFetch{done: make(chan struct{})}
+	go d.run(d.inflight)
+}
+
+// fetch reads the four lists in parallel.
 func (d *restDirectory) fetch(ctx context.Context) (*accountSnapshot, error) {
-	peers, err := d.client.Peers.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	users, err := d.client.Users.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	routes, err := d.client.Routes.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	routers, err := d.client.Networks.ListAllRouters(ctx)
-	if err != nil {
-		return nil, err
+	var (
+		wg      sync.WaitGroup
+		peers   []api.Peer
+		users   []api.User
+		routes  []api.Route
+		routers []api.NetworkRouter
+		errs    [4]error
+	)
+	wg.Add(4)
+	go func() { defer wg.Done(); peers, errs[0] = d.client.Peers.List(ctx) }()
+	go func() { defer wg.Done(); users, errs[1] = d.client.Users.List(ctx) }()
+	go func() { defer wg.Done(); routes, errs[2] = d.client.Routes.List(ctx) }()
+	go func() { defer wg.Done(); routers, errs[3] = d.client.Networks.ListAllRouters(ctx) }()
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
 	}
 	s := &accountSnapshot{peers: peers, users: make(map[string]api.User, len(users)),
 		routingPeers: map[string]bool{}, routingGroups: map[string]bool{}}

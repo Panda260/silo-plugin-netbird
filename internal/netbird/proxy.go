@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -148,13 +149,14 @@ type serving struct {
 	done        <-chan struct{}
 }
 
-func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, address, token string, peers peerSource, failures chan<- error) serving {
+func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, address, token string, peers peerSource,
+	names *hostNames, failures chan<- error) serving {
 	scheme := "https"
 	if tlsConfig == nil {
 		scheme = "http"
 	}
 	proxy, transport := newProxy(address, token, scheme, peers)
-	s := serveHandler(ctx, listener, tlsConfig, proxy, failures)
+	s := serveHandler(ctx, listener, tlsConfig, names.guard(proxy), failures)
 	s.transport = transport
 	return s
 }
@@ -192,6 +194,73 @@ func (s serving) close() {
 	if s.transport != nil {
 		s.transport.CloseIdleConnections()
 	}
+}
+
+// hostNames are the names this node answers to: its NetBird address, its
+// full NetBird DNS name and that name's first label. The runner updates them
+// as the node's status changes.
+type hostNames struct {
+	current atomic.Pointer[[]string]
+}
+
+func (h *hostNames) set(names ...string) {
+	clean := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = normalizeHost(name); name != "" {
+			clean = append(clean, name)
+		}
+	}
+	h.current.Store(&clean)
+}
+
+func (h *hostNames) allows(hostport string) bool {
+	if h == nil {
+		return true
+	}
+	names := h.current.Load()
+	if names == nil {
+		return false
+	}
+	host := normalizeHost(hostport)
+	for _, name := range *names {
+		if host == name {
+			return true
+		}
+	}
+	return false
+}
+
+// guard refuses requests for any other name. A web page whose own domain
+// a DNS rebinding attack points at this node would otherwise share an origin
+// with Silo in a NetBird user's browser, and its requests would carry that
+// user's device identity into network sign-in. In HTTPS mode the
+// certificate already ties requests to the node's name; plain HTTP has no
+// such check.
+func (h *hostNames) guard(next http.Handler) http.Handler {
+	if h == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !h.allows(r.Host) {
+			http.Error(w, "unknown host name", http.StatusMisdirectedRequest)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// normalizeHost lowercases a host, drops its port, IPv6 brackets and a
+// trailing dot, and unmaps IPv4-mapped IPv6 addresses.
+func normalizeHost(hostport string) string {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.Trim(strings.ToLower(host), "[]"), ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
 }
 
 // discoveryRedirect answers plain HTTP on the overlay with a redirect to the

@@ -129,14 +129,17 @@ func (p *Provider) Restore(ctx context.Context) error {
 		p.signal()
 		return nil
 	}
-	return p.applyIntent(b, found)
+	p.applyIntent(b, found)
+	return nil
 }
 
-// applyIntent starts the runner when the saved intent is connected. The
-// caller holds the lifecycle gate.
-func (p *Provider) applyIntent(b []byte, found bool) error {
+// applyIntent starts the runner when the saved intent is connected. A value
+// it does not know stays disconnected; Connect or Disconnect replaces it.
+// The caller holds the lifecycle gate.
+func (p *Provider) applyIntent(b []byte, found bool) {
 	if found && string(b) != "0" && string(b) != "1" {
-		return status.Error(codes.FailedPrecondition, "invalid saved connection intent")
+		slog.Warn("netbird: invalid saved connection intent; connect to replace it")
+		found = false
 	}
 	p.restored = true
 	if found && string(b) == "1" {
@@ -144,7 +147,6 @@ func (p *Provider) applyIntent(b []byte, found bool) error {
 	} else {
 		p.signal()
 	}
-	return nil
 }
 
 // retryRestore reads the connection intent until a read succeeds, an operator
@@ -158,26 +160,23 @@ func (p *Provider) retryRestore() {
 		case <-time.After(delay):
 		}
 		delay = min(2*delay, time.Minute)
-		if p.acquire(p.ctx) != nil {
-			return
-		}
-		if p.restored {
-			p.retrying = false
-			p.release()
-			return
-		}
+		// Read without the lifecycle gate, so Close and Configure never wait
+		// for a slow state store.
 		ctx, cancel := context.WithTimeout(p.ctx, 10*time.Second)
 		b, found, err := p.host.ReadInstanceState(ctx, desiredKey)
 		cancel()
-		if err == nil {
-			p.retrying = false
-			if err := p.applyIntent(b, found); err != nil {
-				slog.Warn("netbird: invalid saved connection intent; connect to replace it")
-			}
-			p.release()
+		if err != nil {
+			continue
+		}
+		if p.acquire(p.ctx) != nil {
 			return
 		}
+		p.retrying = false
+		if !p.restored {
+			p.applyIntent(b, found)
+		}
 		p.release()
+		return
 	}
 }
 

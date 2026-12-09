@@ -29,6 +29,11 @@ func (p *Provider) setIdentity(source identitySource) {
 	p.identityMu.Lock()
 	p.identity = source
 	p.identityMu.Unlock()
+	if source != nil {
+		if d, ok := p.accountDirectory().(interface{ warm() }); ok {
+			d.warm()
+		}
+	}
 }
 
 func (p *Provider) currentIdentity() identitySource {

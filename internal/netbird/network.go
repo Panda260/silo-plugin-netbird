@@ -193,6 +193,7 @@ func serveNode(ctx context.Context, n node, info *runtimehost.HostInfo, config C
 	failures := make(chan error, len(info.Listeners))
 	var servers []serving
 	var current atomic.Pointer[tls.Certificate]
+	names := &hostNames{}
 	var redirect *serving
 	var redirectRetryAt time.Time
 	redirectFailed := false
@@ -296,6 +297,8 @@ func serveNode(ctx context.Context, n node, info *runtimehost.HostInfo, config C
 			hostname := strings.ToLower(st.FQDN)
 			plain := config.PlainHTTP()
 			s := connectedStatus(info, hostname, st.Address, plain)
+			short, _, _ := strings.Cut(hostname, ".")
+			names.set(st.Address.String(), hostname, short)
 			if len(servers) != 0 && hostname != lastHostname {
 				closeServers()
 				current.Store(nil)
@@ -318,7 +321,7 @@ func serveNode(ctx context.Context, n node, info *runtimehost.HostInfo, config C
 					if !plain {
 						tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certificateFor(&current, hostname)}
 					}
-					servers = append(servers, serve(ctx, ln, tlsConfig, l.Address, info.IngressToken, n, failures))
+					servers = append(servers, serve(ctx, ln, tlsConfig, l.Address, info.IngressToken, n, names, failures))
 				}
 				lastHostname = hostname
 			} else if !plain && !renewalBusy && !renewAt.IsZero() && time.Now().After(renewAt) {

@@ -18,6 +18,13 @@ import sys
 REPO = re.compile(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 CHECKSUM_LINE = re.compile(r"([0-9a-f]{64})  plugin-([a-z0-9]+)-([a-z0-9]+)")
+# Silo decodes the index with Go's encoding/json, not protojson, so enums must
+# be numbers there (silo.plugin.v1.AdminFormControl).
+ADMIN_FORM_CONTROLS = {
+    "ADMIN_FORM_CONTROL_UNSPECIFIED": 0, "ADMIN_FORM_CONTROL_TEXT": 1, "ADMIN_FORM_CONTROL_TEXTAREA": 2,
+    "ADMIN_FORM_CONTROL_PASSWORD": 3, "ADMIN_FORM_CONTROL_NUMBER": 4, "ADMIN_FORM_CONTROL_SWITCH": 5,
+    "ADMIN_FORM_CONTROL_SELECT": 6, "ADMIN_FORM_CONTROL_MULTI_SELECT": 7,
+}
 
 
 def parse_checksums(text):
@@ -32,6 +39,19 @@ def parse_checksums(text):
             raise ValueError(f"checksums.txt lists {platform} twice")
         sums[platform] = match[1]
     return sums
+
+
+def numeric_enums(manifest):
+    """Return a copy of the manifest with admin form controls as numbers."""
+    manifest = json.loads(json.dumps(manifest))
+    for schema in manifest.get("global_config_schema", []) + manifest.get("user_config_schema", []):
+        for field in schema.get("admin_form", {}).get("fields", []):
+            control = field.get("control")
+            if isinstance(control, str):
+                if control not in ADMIN_FORM_CONTROLS:
+                    raise ValueError(f"Unknown admin form control {control!r}")
+                field["control"] = ADMIN_FORM_CONTROLS[control]
+    return manifest
 
 
 def release_version(tag):
@@ -52,7 +72,7 @@ def build_index(manifest, repo, tag, checksums):
     if set(sums) != platforms:
         raise ValueError(f"checksums.txt lists {sorted(sums)}, the manifest supports {sorted(platforms)}")
     # Release manifests carry "__CHECKSUM__"; the index pins each binary instead.
-    manifest = {key: value for key, value in manifest.items() if key != "checksum"}
+    manifest = numeric_enums({key: value for key, value in manifest.items() if key != "checksum"})
     repo_url = f"https://github.com/{repo}"
     download = f"{repo_url}/releases/download/{tag}/"
     return {"plugins": [{

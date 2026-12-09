@@ -31,6 +31,8 @@ jobs:
     secrets:
       dispatch_token: ${{ secrets.SILO_PLUGINS_DISPATCH_TOKEN }}
 
+  # Indexes the newest stable release rather than the tag that started this
+  # run: when runs queue up, the one that survives still lists the newest.
   index:
     name: Update repository.json
     needs: release
@@ -46,10 +48,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: main
+      - name: Find the newest stable release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The latest release '${tag}' is not a stable vMAJOR.MINOR.PATCH tag."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - name: Download and verify the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.latest.outputs.tag }}
           SIGNER: https://github.com/Silo-Server/.github/.github/workflows/plugin-release.yml@refs/heads/main
         run: |
           set -euo pipefail
@@ -69,24 +83,30 @@ jobs:
           done
           git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "refs/tags/${TAG}:refs/tags/${TAG}"
           git -C "$GITHUB_WORKSPACE" show "${TAG}:manifest.json" > manifest.json
-      - name: Write repository.json
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          python3 scripts/repo_index.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
-            --manifest "$RUNNER_TEMP/release/manifest.json" \
-            --checksums "$RUNNER_TEMP/release/checksums.txt" --out repository.json
       - name: Commit repository.json to main
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.latest.outputs.tag }}
         run: |
           set -euo pipefail
-          if git ls-files --error-unmatch repository.json >/dev/null 2>&1 && git diff --quiet -- repository.json; then
-            echo "repository.json is up to date"
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add repository.json
-          git commit -m "chore: list ${TAG} in repository.json"
-          git push origin HEAD:main
+          # main may move while this runs; rebuild on the new main and retry.
+          for attempt in 1 2 3 4 5; do
+            git fetch --depth=1 origin main
+            git reset --hard origin/main
+            python3 scripts/repo_index.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+              --manifest "$RUNNER_TEMP/release/manifest.json" \
+              --checksums "$RUNNER_TEMP/release/checksums.txt" --out repository.json
+            if git ls-files --error-unmatch repository.json >/dev/null 2>&1 && git diff --quiet -- repository.json; then
+              echo "repository.json is up to date"
+              exit 0
+            fi
+            git add repository.json
+            git commit -m "chore: list ${TAG} in repository.json"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::Could not push repository.json to main."
+          exit 1
