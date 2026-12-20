@@ -16,7 +16,7 @@ class DistributionTests(unittest.TestCase):
             root = Path(temporary)
             (root / "scripts").mkdir()
             (root / "scripts/GO_LICENSE.txt").write_text("Go copyright and license")
-            toolchain = {"GOROOT": str(root / "toolchain"), "GOVERSION": "go1.27.4"}
+            toolchain = {"GOROOT": str(root / "toolchain"), "GOVERSION": "go1.27.5"}
             with mock.patch.object(dist.subprocess, "check_output", side_effect=["", "", json.dumps(toolchain)]):
                 self.assertIn("Go copyright and license", dist.notices(root, {}))
             toolchain["GOVERSION"] = "go1.99.0"
@@ -31,7 +31,7 @@ class DistributionTests(unittest.TestCase):
             module.mkdir()
             (root / "toolchain").mkdir()
             (root / "toolchain/LICENSE").write_text("Go license")
-            toolchain = {"GOROOT": str(root / "toolchain"), "GOVERSION": "go1.27.4"}
+            toolchain = {"GOROOT": str(root / "toolchain"), "GOVERSION": "go1.27.5"}
             listing = f"example.com/unlicensed|v1.0.0|{module}\n"
             with mock.patch.object(dist.subprocess, "check_output", side_effect=["", listing, json.dumps(toolchain)]):
                 with self.assertRaisesRegex(ValueError, "Missing dependency license"):

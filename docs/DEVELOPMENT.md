@@ -15,7 +15,7 @@ sign-in rules, adapted to NetBird.
 
 ## Build and verify
 
-Requires Go 1.27.4 or later, Python 3.9 or later, and Make. CI uses Go 1.27.4
+Requires Go 1.27.5 or later, Python 3.9 or later, and Make. CI uses Go 1.27.5
 and Python 3.13. Run from this repository:
 
 ```sh

@@ -1,6 +1,6 @@
 module github.com/Panda260/silo-plugin-netbird
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Silo-Server/silo-plugin-sdk v0.40.0
