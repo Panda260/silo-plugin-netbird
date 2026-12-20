@@ -259,6 +259,14 @@ shared `plugin-release.yml`, which checks the tag against `manifest.json` and
 them with a GitHub artifact attestation, and publishes them with
 `checksums.txt` and `plugin.sigstore.json`.
 
+The `notes` job then replaces the release text with the commit subjects since
+the previous tag, grouped by Conventional Commit type (`feat`, `fix`, `deps`,
+`docs`, everything else under Other) by `scripts/release_notes.py`, with a
+comparison link. Write commit subjects for that reader. The `notify-catalog`
+job asks the [Panda260 plugin catalog](https://github.com/Panda260/silo-plugins)
+to list the release at once when the `CATALOG_DISPATCH_TOKEN` secret is set;
+otherwise the catalog finds it within the hour.
+
 After a stable release (no `-suffix`), the workflow's `index` job downloads the
 newest stable release, checks the binaries against `checksums.txt` and the
 signature, and commits `repository.json` to `main` with
