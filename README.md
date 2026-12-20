@@ -25,13 +25,19 @@ Not verified: whether Silo's own native apps accept a plain HTTP origin. Some mo
 
 ## Install
 
-1. In Silo's admin area, open **Plugins**, select **Add** under **Repositories**, give it a name such as **NetBird**, and enter:
+1. In Silo's admin area, open **Plugins**, select **Add** under **Repositories**, give it a name such as **Panda260**, and enter the URL of the [Panda260 plugin catalog](https://github.com/Panda260/silo-plugins), which lists this plugin with the others by the same author:
+
+   ```text
+   https://raw.githubusercontent.com/Panda260/silo-plugins/main/manifest.json
+   ```
+
+   To add only this plugin, use its own index instead:
 
    ```text
    https://raw.githubusercontent.com/Panda260/silo-plugin-netbird/main/repository.json
    ```
 
-2. Install **NetBird** from that repository. Silo downloads the binary for its platform, checks its checksum, and offers new releases as updates.
+2. Install **NetBird** from that repository. Silo downloads the binary for its platform, checks its checksum, and offers new releases as updates. Silo's **Check Plugin Updates** task looks for them every 24 hours; set the plugin's update policy to install them automatically.
 
 Available for Linux amd64, Linux arm64, and macOS arm64. The plugin is not in Silo's approved community catalog yet.
 
@@ -98,3 +104,5 @@ People whose device reaches Silo over NetBird can sign in as the device's owner,
 This is a community plugin maintained by [Panda260](https://github.com/Panda260). Use [GitHub Issues](https://github.com/Panda260/silo-plugin-netbird/issues) for support and bug reports. Security reports should follow [`SECURITY.md`](SECURITY.md).
 
 Licensed under the [MIT License](LICENSE). Release archives include the licenses of all linked dependencies, including NetBird's BSD-3-Clause client.
+
+NetBird is a trademark of its owner. This plugin is not affiliated with or endorsed by NetBird GmbH or by the Silo project.

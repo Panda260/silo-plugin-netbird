@@ -25,6 +25,8 @@ import (
 	"github.com/netbirdio/netbird/management/internals/controllers/peerliveness/peerlivenesstest"
 	"github.com/netbirdio/netbird/management/internals/modules/peers"
 	"github.com/netbirdio/netbird/management/internals/modules/peers/ephemeral/manager"
+	networkmapdb "github.com/netbirdio/netbird/management/internals/network_map_db"
+	networkmapdbfactory "github.com/netbirdio/netbird/management/internals/network_map_db/factory"
 	"github.com/netbirdio/netbird/management/internals/server/config"
 	nbgrpc "github.com/netbirdio/netbird/management/internals/shared/grpc"
 	mgmt "github.com/netbirdio/netbird/management/server"
@@ -151,8 +153,24 @@ func startManagement(t testing.TB, signalAddr string) *ControlPlane {
 
 	updateManager := update_channel.NewPeersUpdateManager(metrics)
 	requestBuffer := mgmt.NewAccountRequestBuffer(ctx, testStore)
+	// The network map controller reads peers' network maps from a separate
+	// network map store over the same database; NetBird's server builds it the
+	// same way (management/internals/server/boot.go).
+	nmapStoreConfig, err := networkmapdb.NewNetworkMapDBStoreConfig().
+		WithKind(store.GetStoreEngineFromEnv()).
+		WithSqliteDataDir(cfg.Datadir).
+		WithPostgresDSNFromSQLStore(testStore).
+		Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nmapStore, err := networkmapdbfactory.NewNetworkMapDBStore(ctx, nmapStoreConfig, iv, settingsManager, nil, metrics.GetMeter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nmapStore.Store.Close() })
 	networkMapController := controller.NewController(ctx, testStore, metrics, updateManager, requestBuffer,
-		mgmt.MockIntegratedValidator{}, settingsManager, DNSDomain, manager.NewEphemeralManager(testStore, peersManager), cfg, nil)
+		mgmt.MockIntegratedValidator{}, settingsManager, DNSDomain, manager.NewEphemeralManager(testStore, peersManager), cfg, nmapStore)
 	accountManager, err := mgmt.BuildManager(ctx, cfg, testStore, networkMapController, jobManager, nil, "", eventStore,
 		nil, false, iv, metrics, settingsManager, permissionsManager, false, cacheStore, peerLiveness)
 	if err != nil {
