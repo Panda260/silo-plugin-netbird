@@ -1,3 +1,5 @@
+# A merged NetBird update releases a new plugin version on its own; see
+# .github/workflows/auto-release.yml.
 version: 2
 updates:
   - package-ecosystem: gomod

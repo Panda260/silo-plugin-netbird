@@ -277,6 +277,15 @@ that started the run means queued runs cannot leave an older version listed,
 and the script never replaces a newer version with an older one. Silo fetches
 the raw URL without credentials, so the repository must be public.
 
+When a commit on `main` changes the NetBird version in `go.mod`, usually a
+merged Dependabot pull request, `.github/workflows/auto-release.yml` raises the
+patch version with `scripts/bump_version.py`, commits it, and pushes the tag,
+so the new NetBird client reaches Silo servers as a plugin update. It pushes
+with the write deploy key in the `RELEASE_DEPLOY_KEY` secret, because pushes
+made with `GITHUB_TOKEN` start no workflows; without the secret it only logs
+the release it would make. `scripts/bump_version.py [X.Y.Z]` also does a manual
+bump.
+
 To verify a download:
 
 ```sh
