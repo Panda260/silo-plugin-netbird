@@ -24,7 +24,7 @@ import (
 var manifestJSON []byte
 
 // version is set at build time from the Makefile.
-var version = "0.1.3"
+var version = "0.1.4"
 
 // plugin serves the network access provider and, through the auth_provider.v1
 // capability's "network" mode, sign-in with NetBird identity. Each RPC acts
