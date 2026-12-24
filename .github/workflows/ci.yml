@@ -1,7 +1,16 @@
 name: Verify and package
+# Branches are checked through their pull request and release tags through
+# main, where every tagged commit lands first, so no commit runs twice.
 on:
   push:
+    branches: [main]
+    paths-ignore: ['**.md', repository.json]
   pull_request:
+    paths-ignore: ['**.md', repository.json]
+# A newer commit replaces the run of the one before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -11,8 +20,20 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        id: go
         with:
           go-version-file: go.mod
+          cache: false
+      # setup-go's own cache is all or nothing: any change to go.sum starts
+      # empty. This one falls back to the previous dependencies' cache, so an
+      # update compiles only what changed. A new Go version starts afresh.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
