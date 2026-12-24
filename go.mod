@@ -10,7 +10,7 @@ require (
 	github.com/hashicorp/go-plugin v1.7.0
 	github.com/letsencrypt/pebble/v2 v2.10.3
 	github.com/miekg/dns v1.1.73
-	github.com/netbirdio/netbird v0.85.1
+	github.com/netbirdio/netbird v0.85.2
 	github.com/sirupsen/logrus v1.10.2
 	go.opentelemetry.io/otel v1.47.0
 	go.uber.org/mock v0.6.0
