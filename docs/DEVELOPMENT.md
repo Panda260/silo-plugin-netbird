@@ -86,14 +86,18 @@ name is taken; the status reports the DNS name NetBird assigned.
 
 1. A saved WireGuard key logs in as the existing peer.
 2. If NetBird refuses it (peer deleted, or login expired), or there is none,
-   a setup key enrolls a new peer.
+   a setup key enrolls a new peer. The plugin first confirms a refusal with
+   management directly: a reverse proxy that answers 403 while NetBird is
+   updated looks the same to the embedded client, but is retried instead.
 3. Without a setup key, the plugin asks the management server for its device
    authorization flow and reports the login link as `awaiting_authorization`.
    The link expires after the identity provider's lifetime; Connect requests a
    new one.
 
 The new key is saved to instance state before the peer starts, so a crash
-cannot leave a registered peer whose key is lost. A rejected setup key or a
+cannot leave a registered peer whose key is lost. While an older identity is
+saved, the new key is stored beside it as pending and replaces it only once the
+new peer runs, so a rejected setup key never costs the old identity. A rejected setup key or a
 declined login is a terminal error; network and management outages are
 retried with backoff up to five minutes, and the status says when.
 

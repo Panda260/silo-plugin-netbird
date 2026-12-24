@@ -138,6 +138,14 @@ func loginRefused(err error) bool {
 	return false
 }
 
+// answeredByProxy reports whether a gRPC failure came from an HTTP server in
+// front of management rather than from management. gRPC turns a plain HTTP 403
+// into PermissionDenied, so the code alone looks like a refused login. The
+// text is grpc-go's; it has no other marker.
+func answeredByProxy(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "unexpected HTTP status code received from server")
+}
+
 func grpcCode(err error) codes.Code {
 	if err == nil {
 		return codes.OK

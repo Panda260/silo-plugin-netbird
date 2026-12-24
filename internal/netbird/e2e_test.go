@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/runtimehost"
 	"github.com/netbirdio/netbird/client/embed"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -108,6 +111,87 @@ func TestSiloIsReachableOverNetBird(t *testing.T) {
 		t.Fatalf("identity changed across restart: %v -> %v", status, restarted)
 	}
 	host.stopRun()
+}
+
+// TestProxyOutageKeepsThePeer puts a reverse proxy in front of a real control
+// plane and lets it answer 403, as Traefik with a CrowdSec dashboard router
+// does while the NetBird server is replaced. A peer that
+// logs in during the outage must keep its identity.
+func TestProxyOutageKeepsThePeer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a NetBird control plane")
+	}
+	cp := nbtest.Start(t)
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	forbidden := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	forbidden.Config.Protocols = protocols
+	forbidden.Start()
+	t.Cleanup(forbidden.Close)
+	// The front passes each new connection to management or, while blocked,
+	// to the server that forbids everything.
+	var blocked atomic.Bool
+	front, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = front.Close() })
+	go func() {
+		for {
+			client, err := front.Accept()
+			if err != nil {
+				return
+			}
+			target := strings.TrimPrefix(cp.ManagementURL, "http://")
+			if blocked.Load() {
+				target = forbidden.Listener.Addr().String()
+			}
+			server, err := net.Dial("tcp", target)
+			if err != nil {
+				_ = client.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(server, client); _ = server.Close() }()
+			go func() { _, _ = io.Copy(client, server); _ = client.Close() }()
+		}
+	}()
+	frontURL := "http://" + front.Addr().String()
+
+	silo := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(silo.Close)
+	host := newSiloHost(silo.Listener.Addr().String())
+	config := parseTestConfig(t, map[string]string{"management_url": frontURL, "setup_key": nbtest.SetupKey, "discovery": "off"})
+	before := runUntilConnected(t, host, config)
+	key, _, _ := host.ReadInstanceState(t.Context(), identityKey)
+	host.stopRun()
+
+	// The real client and check against the proxy's 403, and against
+	// management with a key it does not know.
+	blocked.Store(true)
+	e := &enrollment{host: host, config: config, name: "silo", newNode: newEmbeddedNode, checkIdentity: checkIdentity}
+	if _, err := e.start(t.Context(), nodeOptions{PrivateKey: string(key)}); !loginRefused(err) {
+		t.Fatalf("a 403 no longer looks like a refused login: %v", err)
+	}
+	if e.refusalConfirmed(t.Context(), string(key)) {
+		t.Fatal("a proxy's 403 was taken for management's refusal")
+	}
+	unknown, _ := wgtypes.GeneratePrivateKey()
+	blocked.Store(false)
+	if err := checkIdentity(t.Context(), frontURL, "silo", unknown.String()); !loginRefused(err) || answeredByProxy(err) {
+		t.Fatalf("management's refusal of an unknown peer was not recognized: %v", err)
+	}
+
+	blocked.Store(true)
+	unblock := time.AfterFunc(5*time.Second, func() { blocked.Store(false) })
+	defer unblock.Stop()
+	after := runUntilConnected(t, host, config)
+	host.stopRun()
+	saved, _, _ := host.ReadInstanceState(t.Context(), identityKey)
+	if string(saved) != string(key) || after.GetAddresses()[0] != before.GetAddresses()[0] {
+		t.Fatalf("the outage changed the peer: %v -> %v", before, after)
+	}
 }
 
 // runUntilConnected starts the production runner and waits for "connected".

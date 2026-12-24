@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"github.com/netbirdio/netbird/client/system"
 	mgm "github.com/netbirdio/netbird/shared/management/client"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"google.golang.org/grpc/codes"
@@ -24,6 +25,10 @@ import (
 // node's name, address and group memberships across restarts.
 const identityKey = "netbird_private_key"
 
+// pendingIdentityKey holds the key of a new peer while identityKey still
+// holds an older identity. It is empty once the new peer has replaced it.
+const pendingIdentityKey = "netbird_pending_private_key"
+
 // enrollment brings a node up: with the stored identity when there is one,
 // otherwise with the setup key or, without one, through the login link.
 type enrollment struct {
@@ -33,6 +38,8 @@ type enrollment struct {
 	publish func(*pluginv1.NetworkAccessStatus)
 	newNode newNodeFunc
 	login   deviceLoginFunc
+	// checkIdentity confirms that management refused a saved identity.
+	checkIdentity checkIdentityFunc
 	// retryDelay is the first wait after a transient failure; it doubles up
 	// to five minutes.
 	retryDelay time.Duration
@@ -43,16 +50,18 @@ type enrollment struct {
 type deviceLoginFunc func(ctx context.Context, managementURL string, awaiting func(link, code string)) (string, error)
 
 func (e *enrollment) run(ctx context.Context) (node, error) {
-	key, err := e.storedKey(ctx)
+	saved, err := e.savedIdentities(ctx)
 	if err != nil {
 		return nil, err
 	}
 	delay := e.retryDelay
 	for {
-		if key != "" {
+		if len(saved) > 0 {
+			identity := saved[0]
 			e.publish(&pluginv1.NetworkAccessStatus{State: "connecting"})
-			n, started, err := e.start(ctx, nodeOptions{PrivateKey: key})
-			if started {
+			n, err := e.start(ctx, nodeOptions{PrivateKey: identity.key})
+			if err == nil {
+				e.keep(ctx, identity)
 				return n, nil
 			}
 			if ctx.Err() != nil {
@@ -62,16 +71,17 @@ func (e *enrollment) run(ctx context.Context) (node, error) {
 			if errors.As(err, &public) {
 				return nil, err
 			}
-			if !loginRefused(err) {
-				if err := e.wait(ctx, &delay, "cannot reach NetBird management; check the management URL and the network"); err != nil {
+			if !loginRefused(err) || !e.refusalConfirmed(ctx, identity.key) {
+				if err := e.wait(ctx, &delay, managementUnavailable); err != nil {
 					return nil, err
 				}
 				continue
 			}
 			// Management no longer accepts this identity: the peer was
 			// deleted, or its SSO login expired. Enroll a new one.
-			slog.Info("NetBird refused the saved identity; enrolling a new peer")
-			key = ""
+			slog.Info("NetBird refused a saved identity")
+			saved = saved[1:]
+			continue
 		}
 		var opts nodeOptions
 		if e.config.SetupKey != "" {
@@ -101,8 +111,10 @@ func (e *enrollment) run(ctx context.Context) (node, error) {
 			e.publish(&pluginv1.NetworkAccessStatus{State: "connecting"})
 			opts.JWTToken = token
 		}
-		n, started, err := e.start(ctx, opts)
-		if started {
+		slog.Info("enrolling a new NetBird peer")
+		n, identity, err := e.enroll(ctx, opts)
+		if err == nil {
+			e.keep(ctx, identity)
 			return n, nil
 		}
 		if ctx.Err() != nil {
@@ -112,7 +124,7 @@ func (e *enrollment) run(ctx context.Context) (node, error) {
 		if errors.As(err, &public) {
 			return nil, err
 		}
-		if loginRefused(err) {
+		if loginRefused(err) && !answeredByProxy(err) {
 			if opts.SetupKey != "" {
 				return nil, &PublicError{"NetBird rejected the setup key; check that it exists, is not expired or revoked, and has uses left"}
 			}
@@ -121,59 +133,164 @@ func (e *enrollment) run(ctx context.Context) (node, error) {
 		// The new identity may have registered before the failure; the next
 		// attempt logs in with it and enrolls again only if management does
 		// not know it.
-		key, err = e.storedKey(ctx)
+		saved, err = e.savedIdentities(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if err := e.wait(ctx, &delay, "cannot reach NetBird management; check the management URL and the network"); err != nil {
+		if err := e.wait(ctx, &delay, managementUnavailable); err != nil {
 			return nil, err
 		}
 	}
 }
 
-// start creates a node, saves its identity before the first login when it is
-// new, and starts it. started is true only for a running node.
-func (e *enrollment) start(ctx context.Context, opts nodeOptions) (node, bool, error) {
+const managementUnavailable = "cannot reach NetBird management; check the management URL and the network"
+
+// enroll creates a node with a new identity, saves the identity before the
+// login registers the peer, and starts the node.
+func (e *enrollment) enroll(ctx context.Context, opts nodeOptions) (node, savedIdentity, error) {
+	n, key, err := e.create(opts)
+	if err != nil {
+		return nil, savedIdentity{}, err
+	}
+	// An identity already saved stays in place until the new peer is
+	// registered: a rejected setup key must not cost the node its old one.
+	identity := savedIdentity{key: key}
+	stateKey := identityKey
+	_, exists, err := e.readKey(ctx, identityKey)
+	if err != nil {
+		return nil, savedIdentity{}, err
+	}
+	if exists {
+		identity.pending, stateKey = true, pendingIdentityKey
+	}
+	if err := e.write(ctx, stateKey, key); err != nil {
+		return nil, savedIdentity{}, stateUnavailable(ctx, "cannot save the NetBird identity; check the plugin's encrypted instance storage")
+	}
+	if err := startNode(ctx, n); err != nil {
+		return nil, savedIdentity{}, err
+	}
+	return n, identity, nil
+}
+
+// start starts a node with a saved identity.
+func (e *enrollment) start(ctx context.Context, opts nodeOptions) (node, error) {
+	n, _, err := e.create(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := startNode(ctx, n); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+func (e *enrollment) create(opts nodeOptions) (node, string, error) {
 	opts.DeviceName, opts.ManagementURL = e.name, e.config.ManagementURL
 	n, key, err := e.newNode(opts)
 	if err != nil {
-		return nil, false, &PublicError{"cannot create the NetBird client; check the management URL"}
+		return nil, "", &PublicError{"cannot create the NetBird client; check the management URL"}
 	}
-	if opts.PrivateKey == "" {
-		// Saved before the login registers the peer, so a registered peer
-		// never loses its identity to a failed write afterwards.
-		call, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := e.host.WriteInstanceState(call, identityKey, []byte(key))
-		cancel()
-		if err != nil {
-			return nil, false, stateUnavailable(ctx, "cannot save the NetBird identity; check the plugin's encrypted instance storage")
-		}
-	}
-	// Login retries transient failures for up to two minutes on its own.
-	call, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	err = n.Start(call)
-	cancel()
-	if err != nil {
-		_ = n.Stop(context.Background())
-		return nil, false, err
-	}
-	return n, true, nil
+	return n, key, nil
 }
 
-func (e *enrollment) storedKey(ctx context.Context) (string, error) {
+func startNode(ctx context.Context, n node) error {
+	// Login retries transient failures for up to two minutes on its own.
+	call, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	if err := n.Start(call); err != nil {
+		_ = n.Stop(context.Background())
+		return err
+	}
+	return nil
+}
+
+// refusalConfirmed asks management itself about a refused identity. The
+// embedded client reports a reverse proxy's 403, such as during a NetBird
+// update, with the same error as a peer management does not know.
+func (e *enrollment) refusalConfirmed(ctx context.Context, key string) bool {
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	b, found, err := e.host.ReadInstanceState(call, identityKey)
+	err := e.checkIdentity(call, e.config.ManagementURL, e.name, key)
+	return loginRefused(err) && !answeredByProxy(err)
+}
+
+// checkIdentityFunc logs in to management with an existing identity, without
+// starting a node, and returns management's unaltered answer.
+type checkIdentityFunc func(ctx context.Context, managementURL, deviceName, privateKey string) error
+
+func checkIdentity(ctx context.Context, managementURL, deviceName, privateKey string) error {
+	key, err := wgtypes.ParseKey(privateKey)
 	if err != nil {
-		return "", stateUnavailable(ctx, "cannot read the NetBird identity; check the plugin's encrypted instance storage")
+		return err
+	}
+	client, err := managementClientWithKey(ctx, managementURL, key)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	//nolint:staticcheck // NetBird reads the device name under this key
+	info := system.GetInfo(context.WithValue(ctx, system.DeviceNameCtxKey, deviceName))
+	_, err = client.Login(info, nil, nil)
+	return err
+}
+
+// savedIdentity is a WireGuard key from instance state. A pending one belongs
+// to an enrollment that has not replaced the previous identity yet.
+type savedIdentity struct {
+	key     string
+	pending bool
+}
+
+// savedIdentities returns the saved identities in the order to try them.
+func (e *enrollment) savedIdentities(ctx context.Context) ([]savedIdentity, error) {
+	var saved []savedIdentity
+	for _, stateKey := range []string{identityKey, pendingIdentityKey} {
+		key, found, err := e.readKey(ctx, stateKey)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			saved = append(saved, savedIdentity{key: key, pending: stateKey == pendingIdentityKey})
+		}
+	}
+	return saved, nil
+}
+
+func (e *enrollment) readKey(ctx context.Context, stateKey string) (string, bool, error) {
+	call, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	b, found, err := e.host.ReadInstanceState(call, stateKey)
+	if err != nil {
+		return "", false, stateUnavailable(ctx, "cannot read the NetBird identity; check the plugin's encrypted instance storage")
 	}
 	if !found || len(b) == 0 {
-		return "", nil
+		return "", false, nil
 	}
 	if _, err := wgtypes.ParseKey(string(b)); err != nil {
-		return "", &PublicError{"the saved NetBird identity is damaged; reinstall the plugin to enroll a new peer"}
+		return "", false, &PublicError{"the saved NetBird identity is damaged; reinstall the plugin to enroll a new peer"}
 	}
-	return string(b), nil
+	return string(b), true, nil
+}
+
+// keep makes a pending identity the node's identity once its peer is running.
+// If that fails the pending key stays saved, and the next start uses it.
+func (e *enrollment) keep(ctx context.Context, identity savedIdentity) {
+	if !identity.pending {
+		return
+	}
+	err := e.write(ctx, identityKey, identity.key)
+	if err == nil {
+		err = e.write(ctx, pendingIdentityKey, "")
+	}
+	if err != nil {
+		slog.Warn("cannot replace the saved NetBird identity; the new one stays pending")
+	}
+}
+
+func (e *enrollment) write(ctx context.Context, stateKey, value string) error {
+	call, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return e.host.WriteInstanceState(call, stateKey, []byte(value))
 }
 
 // wait reports a transient failure and sleeps with exponential backoff.
@@ -326,6 +443,14 @@ func httpURL(raw string) bool {
 // managementClient dials the management service's gRPC API with a
 // throwaway WireGuard key, for the requests that need no peer identity.
 func managementClient(ctx context.Context, managementURL string) (*mgm.GrpcClient, error) {
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return nil, err
+	}
+	return managementClientWithKey(ctx, managementURL, key)
+}
+
+func managementClientWithKey(ctx context.Context, managementURL string, key wgtypes.Key) (*mgm.GrpcClient, error) {
 	u, err := url.Parse(managementURL)
 	if err != nil {
 		return nil, err
@@ -337,10 +462,6 @@ func managementClient(ctx context.Context, managementURL string) (*mgm.GrpcClien
 			port = "80"
 		}
 		address = net.JoinHostPort(u.Hostname(), port)
-	}
-	key, err := wgtypes.GeneratePrivateKey()
-	if err != nil {
-		return nil, err
 	}
 	return mgm.NewClient(ctx, address, key, u.Scheme == "https")
 }

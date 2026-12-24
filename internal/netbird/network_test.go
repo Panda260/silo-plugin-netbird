@@ -173,6 +173,8 @@ func (c *fakeCertificates) hostnames() []string {
 
 // runner runs runOverlay against fakes and collects what it publishes.
 type runner struct {
+	// check overrides checkIdentity.
+	check    func() error
 	t        *testing.T
 	host     *memoryHost
 	network  *fakeNetwork
@@ -218,10 +220,19 @@ func testCertificate(t *testing.T) *tls.Certificate {
 	return cert
 }
 
+// checkIdentity is management's own answer about a refused identity; by
+// default it does not know the peer.
+func (r *runner) checkIdentity(context.Context, string, string, string) error {
+	if r.check != nil {
+		return r.check()
+	}
+	return status.Error(codes.PermissionDenied, "peer is not registered")
+}
+
 func (r *runner) run(config Config) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
-	deps := dependencies{newNode: r.network.newNode, login: r.login,
+	deps := dependencies{newNode: r.network.newNode, login: r.login, checkIdentity: r.checkIdentity,
 		certificates: func(Host, Config) (certificateSource, error) { return r.certs, nil },
 		ticks:        r.ticks, retryDelay: time.Millisecond}
 	go func() {
@@ -345,6 +356,90 @@ func TestRefusedIdentityEnrollsAgainWithTheSetupKey(t *testing.T) {
 	}
 	if saved := string(r.host.values[identityKey]); saved != second.key || saved == old.String() {
 		t.Fatal("the new identity replaced nothing")
+	}
+}
+
+// A reverse proxy answers 403 while NetBird is updated. The embedded client
+// reports that like an unknown peer; the setup key must stay unused.
+func TestProxyRefusalKeepsTheIdentity(t *testing.T) {
+	r := newRunner(t)
+	old, _ := wgtypes.GeneratePrivateKey()
+	r.host.values[identityKey] = []byte(old.String())
+	r.check = func() error {
+		return status.Error(codes.PermissionDenied, `unexpected HTTP status code received from server: 403 (Forbidden); transport: received unexpected content-type ""`)
+	}
+	attempts := 0
+	r.network.start = func(*fakeNode) error {
+		attempts++
+		if attempts < 3 {
+			return status.Error(codes.InvalidArgument, "invalid setup-key or no sso information provided")
+		}
+		return nil
+	}
+	r.run(manualConfig(t, nbtest.SetupKey))
+	if s := r.waitFor("error", nil); !strings.Contains(s.GetError(), "Retrying") {
+		t.Fatalf("error = %q", s.GetError())
+	}
+	r.waitFor("connected", nil)
+	for i := range r.network.count() {
+		if n := r.network.node(i); n.opts.SetupKey != "" || n.opts.PrivateKey != old.String() {
+			t.Fatalf("attempt %d used %+v", i, n.opts)
+		}
+	}
+	if string(r.host.values[identityKey]) != old.String() {
+		t.Fatal("the identity was replaced")
+	}
+}
+
+// A proxy's 403 during enrollment is an outage, not a rejected setup key.
+func TestProxyRefusalDuringEnrollmentRetries(t *testing.T) {
+	r := newRunner(t)
+	attempts := 0
+	r.network.start = func(*fakeNode) error {
+		attempts++
+		if attempts == 1 {
+			return status.Error(codes.PermissionDenied, "unexpected HTTP status code received from server: 403 (Forbidden)")
+		}
+		return nil
+	}
+	r.run(manualConfig(t, nbtest.SetupKey))
+	r.waitFor("error", func(s *pluginv1.NetworkAccessStatus) bool { return strings.Contains(s.GetError(), "Retrying") })
+	r.waitFor("connected", nil)
+}
+
+func TestRejectedSetupKeyKeepsTheOldIdentity(t *testing.T) {
+	r := newRunner(t)
+	old, _ := wgtypes.GeneratePrivateKey()
+	r.host.values[identityKey] = []byte(old.String())
+	r.network.start = func(*fakeNode) error { return status.Error(codes.PermissionDenied, "setup key is invalid") }
+	r.run(manualConfig(t, nbtest.SetupKey))
+	var public *PublicError
+	if err := r.stopped(); !errors.As(err, &public) || !strings.Contains(public.Message, "setup key") {
+		t.Fatalf("err = %v", err)
+	}
+	if string(r.host.values[identityKey]) != old.String() {
+		t.Fatal("a rejected setup key replaced the saved identity")
+	}
+}
+
+// A crash between registering a new peer and replacing the old identity
+// leaves the new key pending; the next start uses it instead of the setup key.
+func TestPendingIdentityIsUsedAfterACrash(t *testing.T) {
+	r := newRunner(t)
+	old, _ := wgtypes.GeneratePrivateKey()
+	pending, _ := wgtypes.GeneratePrivateKey()
+	r.host.values[identityKey] = []byte(old.String())
+	r.host.values[pendingIdentityKey] = []byte(pending.String())
+	r.network.start = func(n *fakeNode) error {
+		if n.opts.PrivateKey != pending.String() {
+			return status.Error(codes.PermissionDenied, "peer is not registered")
+		}
+		return nil
+	}
+	r.run(manualConfig(t, nbtest.SetupKey))
+	r.waitFor("connected", nil)
+	if r.network.count() != 2 || string(r.host.values[identityKey]) != pending.String() || len(r.host.values[pendingIdentityKey]) != 0 {
+		t.Fatal("the pending identity did not replace the old one")
 	}
 }
 

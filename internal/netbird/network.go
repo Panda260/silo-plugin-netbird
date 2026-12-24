@@ -118,11 +118,12 @@ func addresses(address netip.Addr) []string {
 
 // dependencies are the parts of the runner tests replace.
 type dependencies struct {
-	newNode      newNodeFunc
-	login        deviceLoginFunc
-	certificates func(Host, Config) (certificateSource, error)
-	ticks        <-chan time.Time
-	retryDelay   time.Duration
+	newNode       newNodeFunc
+	login         deviceLoginFunc
+	checkIdentity checkIdentityFunc
+	certificates  func(Host, Config) (certificateSource, error)
+	ticks         <-chan time.Time
+	retryDelay    time.Duration
 }
 
 // Run is the production overlay runner. identity receives the node while it
@@ -131,7 +132,7 @@ func Run(ctx context.Context, host Host, config Config, publish func(*pluginv1.N
 	ticker := time.NewTicker(statusInterval)
 	defer ticker.Stop()
 	return runOverlay(ctx, host, config, publish, identity, dependencies{
-		newNode: newEmbeddedNode, login: deviceLogin, certificates: newCertificateSource,
+		newNode: newEmbeddedNode, login: deviceLogin, checkIdentity: checkIdentity, certificates: newCertificateSource,
 		ticks: ticker.C, retryDelay: 15 * time.Second,
 	})
 }
@@ -157,7 +158,7 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 		return err
 	}
 	enroll := &enrollment{host: host, config: config, name: Hostname(config, info), publish: publish,
-		newNode: deps.newNode, login: deps.login, retryDelay: deps.retryDelay}
+		newNode: deps.newNode, login: deps.login, checkIdentity: deps.checkIdentity, retryDelay: deps.retryDelay}
 	for {
 		n, err := enroll.run(ctx)
 		if err != nil {
@@ -177,9 +178,9 @@ func runOverlay(ctx context.Context, host Host, config Config, publish func(*plu
 			}
 			return err
 		}
-		// The engine stopped because management refused the login: enroll
-		// again with a fresh identity or a new login link.
-		slog.Info("NetBird login is no longer accepted; enrolling again")
+		// The engine stopped because the login was refused, by management or
+		// by a proxy in front of it: log in again. Enrollment finds out which.
+		slog.Info("NetBird login was refused; logging in again")
 	}
 }
 
