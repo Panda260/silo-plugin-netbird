@@ -3,7 +3,7 @@ module github.com/Panda260/silo-plugin-netbird
 go 1.27.5
 
 require (
-	github.com/Silo-Server/silo-plugin-sdk v0.41.0
+	github.com/Silo-Server/silo-plugin-sdk v0.44.0
 	github.com/go-acme/lego/v5 v5.9.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/go-hclog v1.6.3
