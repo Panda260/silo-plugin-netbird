@@ -294,3 +294,9 @@ require (
 replace github.com/cloudflare/circl => codeberg.org/cunicu/circl v0.0.0-20230801113412-fec58fc7b5f6
 
 replace github.com/mailru/easyjson => github.com/netbirdio/easyjson v0.9.0
+
+// NetBird's encryption package calls nacl/box.Precompute with a low-order key
+// at init, which panics from x/crypto v0.60.0 on, so the plugin cannot start.
+// Other dependencies ask for newer versions; remove this once NetBird ships
+// https://github.com/netbirdio/netbird/pull/8947.
+replace golang.org/x/crypto => golang.org/x/crypto v0.59.0

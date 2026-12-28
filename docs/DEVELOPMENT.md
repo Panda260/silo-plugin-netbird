@@ -3,7 +3,7 @@
 [Back to the README](../README.md).
 
 Built against [SDK v0.40.0](https://github.com/Silo-Server/silo-plugin-sdk/releases/tag/v0.40.0),
-NetBird v0.85.1 (`client/embed`), and lego v5.9.0. It implements Silo's
+NetBird v0.86.0 (`client/embed`), and lego v5.9.0. It implements Silo's
 `network_access_provider.v1` capability, and `auth_provider.v1` in `network`
 mode for sign-in with NetBird identity. See Silo's
 `docs/architecture/network-access.md` and `docs/architecture/server-discovery.md`.
@@ -282,7 +282,8 @@ and the script never replaces a newer version with an older one. Silo fetches
 the raw URL without credentials, so the repository must be public.
 
 When a commit on `main` changes the NetBird version in `go.mod`, usually a
-merged Dependabot pull request, `.github/workflows/auto-release.yml` raises the
+merged Dependabot pull request, `.github/workflows/auto-release.yml` runs
+`make check` on that commit and, only if it passes, raises the
 patch version with `scripts/bump_version.py`, commits it, and pushes the tag,
 so the new NetBird client reaches Silo servers as a plugin update. It pushes
 with the write deploy key in the `RELEASE_DEPLOY_KEY` secret, because pushes

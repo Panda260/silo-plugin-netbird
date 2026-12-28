@@ -9,6 +9,9 @@ name: Release new NetBird version
 # made with GITHUB_TOKEN start no workflows, so this pushes over SSH with the
 # write deploy key in the RELEASE_DEPLOY_KEY secret. Without it the job only
 # reports what it would release.
+#
+# Nothing is released unless the tests pass on the merged commit. They run in
+# their own job, so dependency code never runs next to the deploy key.
 on:
   push:
     branches: [main]
@@ -23,13 +26,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - run: make check
+
   release:
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: main
+          # The commit verify tested; the push below fails if main moved on.
+          ref: ${{ github.sha }}
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - name: Raise the version and push the tag
@@ -61,5 +81,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -am "chore: release ${version} with NetBird ${current#v}"
           git tag "v${version}"
-          git push origin HEAD:main
-          git push origin "refs/tags/v${version}"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v${version}"
