@@ -1,5 +1,5 @@
 .PHONY: build test test-short vet check audit dist
-VERSION ?= 0.1.6
+VERSION ?= 0.1.7
 GOFLAGS := -mod=readonly -buildvcs=false
 GOWORK := off
 export GOFLAGS GOWORK
