@@ -40,6 +40,22 @@ class DistributionTests(unittest.TestCase):
             with mock.patch.object(dist.subprocess, "check_output", side_effect=["", listing, json.dumps(toolchain)]):
                 self.assertIn("=== example.com/unlicensed v1.0.0 ===\nLICENSE\nBSD-3-Clause", dist.notices(root, {}))
 
+    def test_release_notices_merge_all_platforms(self):
+        def notices(root, environment):
+            system = environment["GOOS"]
+            return ("Third-party dependency notices\n"
+                    "\n=== example.com/shared v1.0.0 ===\nLICENSE\nshared text\n"
+                    f"\n=== example.com/{system} v1.0.0 ===\nLICENSE\n{system} text\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "LICENSE").write_text("MIT plugin license")
+            with mock.patch.object(dist, "notices", side_effect=notices):
+                text = dist.release_notices(root)
+        self.assertIn("MIT plugin license", text)
+        self.assertEqual(text.count("=== example.com/shared v1.0.0 ===\nLICENSE\nshared text"), 1)
+        for system in ("linux", "darwin"):
+            self.assertEqual(text.count(f"{system} text"), 1)
+
     def test_release_refuses_agpl_netbird_and_the_test_harness(self):
         dist.check_linked_packages(["github.com/netbirdio/netbird/client/embed",
                                     "github.com/netbirdio/netbird/shared/management/client/rest",

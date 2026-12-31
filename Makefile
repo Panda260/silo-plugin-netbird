@@ -1,4 +1,4 @@
-.PHONY: build test test-short vet check audit dist
+.PHONY: build test test-short vet check audit dist notices
 VERSION ?= 0.1.8
 GOFLAGS := -mod=readonly -buildvcs=false
 GOWORK := off
@@ -34,3 +34,8 @@ audit:
 
 dist:
 	python3 scripts/dist.py $(VERSION)
+
+# License texts for the bare binaries of a release, all platforms in one file.
+notices:
+	mkdir -p .build
+	python3 scripts/dist.py --notices .build/THIRD_PARTY_NOTICES.txt

@@ -62,6 +62,32 @@ jobs:
             | python3 scripts/release_notes.py "${args[@]}" > "$RUNNER_TEMP/notes.md"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
 
+  # The shared workflow publishes bare binaries. The licenses of the linked
+  # modules, such as NetBird's BSD-3-Clause, require their text to accompany
+  # them, so this adds it to the release.
+  licenses:
+    name: Attach license notices
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make notices
+      - name: Upload THIRD_PARTY_NOTICES.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" .build/THIRD_PARTY_NOTICES.txt --clobber --repo "$GITHUB_REPOSITORY"
+
   # Asks the Panda260 plugin catalog to list the release now; without the
   # token it picks the release up within the hour.
   notify-catalog:

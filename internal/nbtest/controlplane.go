@@ -5,6 +5,9 @@
 // Only tests may import this package. NetBird's management and signal
 // packages are AGPL-3.0; they are linked into test binaries, never into the
 // plugin, which TestPluginLinksNoAGPLPackages checks.
+//
+// store.sql and parts of the control plane setup come from NetBird's
+// BSD-3-Clause client tests; see LICENSE.netbird.
 package nbtest
 
 import (

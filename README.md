@@ -103,6 +103,13 @@ People whose device reaches Silo over NetBird can sign in as the device's owner,
 
 This is a community plugin maintained by [Panda260](https://github.com/Panda260). Use [GitHub Issues](https://github.com/Panda260/silo-plugin-netbird/issues) for support and bug reports. Security reports should follow [`SECURITY.md`](SECURITY.md).
 
-Licensed under the [MIT License](LICENSE). Release archives include the licenses of all linked dependencies, including NetBird's BSD-3-Clause client.
+## Credits
+
+- [silo-plugin-tailscale](https://github.com/Silo-Community/silo-plugin-tailscale) by Silo-Community (MIT): this plugin is based on its design and parts of its code.
+- [NetBird](https://github.com/netbirdio/netbird) by NetBird GmbH and contributors: the embedded client (BSD-3-Clause).
+
+## License
+
+Licensed under the [MIT License](LICENSE). `THIRD_PARTY_NOTICES.txt` holds the licenses of all linked dependencies, including NetBird's BSD-3-Clause client. It is attached to each release after v0.1.8 and included in the archives built with `make dist`.
 
 NetBird is a trademark of its owner. This plugin is not affiliated with or endorsed by NetBird GmbH or by the Silo project.
