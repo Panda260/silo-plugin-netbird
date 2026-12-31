@@ -3,7 +3,7 @@
 [Back to the README](../README.md).
 
 Built against [SDK v0.40.0](https://github.com/Silo-Server/silo-plugin-sdk/releases/tag/v0.40.0),
-NetBird v0.86.0 (`client/embed`), and lego v5.9.0. It implements Silo's
+NetBird v0.86.1 (`client/embed`), and lego v5.9.0. It implements Silo's
 `network_access_provider.v1` capability, and `auth_provider.v1` in `network`
 mode for sign-in with NetBird identity. See Silo's
 `docs/architecture/network-access.md` and `docs/architecture/server-discovery.md`.
