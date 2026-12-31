@@ -41,6 +41,7 @@ jobs:
       # and ACME test CA.
       - run: make check
       - run: make audit
+      - run: make notices
       - name: Verify release reproducibility
         run: |
           make dist

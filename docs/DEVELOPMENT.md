@@ -224,6 +224,14 @@ The tests start NetBird's management and signal servers in process through
 `internal/nbtest`, which links AGPL code. That code is used only by tests and
 is never part of a release.
 
+`internal/nbtest/store.sql` and parts of `internal/nbtest/controlplane.go` come
+from NetBird's BSD-3-Clause client tests; their license is in
+`internal/nbtest/LICENSE.netbird`.
+
+The shared release workflow publishes bare binaries, so the `licenses` job in
+`release.yml` runs `make notices` and attaches `THIRD_PARTY_NOTICES.txt`: the
+plugin's license and that of every module linked on any platform.
+
 ## Validation scope
 
 `make check` runs, with the race detector:

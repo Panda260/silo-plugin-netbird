@@ -82,6 +82,18 @@ def notices(root, environment):
     return "Third-party dependency notices\n" + "".join(blocks)
 
 
+def release_notices(root):
+    """License texts for the bare binaries of a release: the plugin's own
+    license, then the notices of every platform, each block once."""
+    collected = {}
+    for goos, goarch in PLATFORMS:
+        blocks = notices(root, build_environment(goos, goarch)).split("\n=== ")[1:]
+        collected.update((block.split(" ===\n", 1)[0], block) for block in blocks)
+    own = (root / "LICENSE").read_text(encoding="utf-8")
+    return (f"silo-plugin-netbird\n\n{own}\nThird-party dependency notices\n"
+            + "".join("\n=== " + collected[name] for name in sorted(collected)))
+
+
 def write_archive(path, files):
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
         for name, data in sorted(files.items()):
@@ -164,6 +176,10 @@ def build_dist(root, version):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 scripts/dist.py VERSION")
-    build_dist(Path(__file__).resolve().parents[1], sys.argv[1])
+    repository = Path(__file__).resolve().parents[1]
+    if len(sys.argv) == 3 and sys.argv[1] == "--notices":
+        Path(sys.argv[2]).write_text(release_notices(repository), encoding="utf-8")
+    elif len(sys.argv) == 2:
+        build_dist(repository, sys.argv[1])
+    else:
+        raise SystemExit("Usage: python3 scripts/dist.py VERSION | --notices FILE")
